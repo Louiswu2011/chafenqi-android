@@ -25,6 +25,7 @@ import io.ktor.http.contentType
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 
 object CFQTeamServer {
     val decoder = Json {
@@ -107,6 +108,8 @@ object CFQTeamServer {
                 token = authToken
             )
             return decoder.decodeFromString(response.bodyAsText())
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to fetch all teams for game $game: ${e.localizedMessage}")
             return emptyList()
@@ -122,6 +125,8 @@ object CFQTeamServer {
             )
 
             return response.bodyAsText().toIntOrNull()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to fetch current team: ${e.localizedMessage}")
             return null
@@ -137,6 +142,8 @@ object CFQTeamServer {
             )
             val json = response.bodyAsText()
             return decoder.decodeFromString<TeamInfo>(json)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to fetch team info: $e")
             return null
@@ -152,6 +159,8 @@ object CFQTeamServer {
                 token = authToken,
             )
             return response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to create team: ${e.localizedMessage}")
             return "未知错误，请联系开发者。"
@@ -169,6 +178,8 @@ object CFQTeamServer {
                 game = game,
             )
             return response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to apply for team: ${e.localizedMessage}")
             return "未知错误，请联系开发者。"
@@ -185,6 +196,8 @@ object CFQTeamServer {
                 game = game,
             )
             return response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to leave team: ${e.localizedMessage}")
             return "未知错误，请联系开发者。"
@@ -201,6 +214,8 @@ object CFQTeamServer {
                 game = game,
             )
             return decoder.decodeFromString(response.bodyAsText())
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to get team bulletin board: ${e.localizedMessage}")
             return null
@@ -222,6 +237,8 @@ object CFQTeamServer {
                 game = game,
             )
             return response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to add team bulletin board entry: ${e.localizedMessage}")
             return "未知错误，请联系开发者。"
@@ -239,6 +256,8 @@ object CFQTeamServer {
                 queries = mapOf("id" to entryId.toString()),
             )
             return response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to delete team bulletin board entry: ${e.localizedMessage}")
             return "未知错误，请联系开发者。"
@@ -260,6 +279,8 @@ object CFQTeamServer {
                 """.trimIndent(),
             )
             return response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to accept pending member: ${e.localizedMessage}")
             return "未知错误，请联系开发者。"
@@ -281,6 +302,8 @@ object CFQTeamServer {
                 """.trimIndent(),
             )
             return response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to reject pending member: ${e.localizedMessage}")
             return "未知错误，请联系开发者。"
@@ -298,6 +321,8 @@ object CFQTeamServer {
                 queries = mapOf("userId" to memberId.toString()),
             )
             return response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to kick member: ${e.localizedMessage}")
             return "未知错误，请联系开发者。"
@@ -320,6 +345,8 @@ object CFQTeamServer {
             )
 
             return response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to transfer ownership: ${e.localizedMessage}")
             return "未知错误，请联系开发者。"
@@ -336,6 +363,8 @@ object CFQTeamServer {
                 game = game,
             )
             return response.status == HttpStatusCode.OK
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to rotate team code: ${e.localizedMessage}")
             return false
@@ -357,6 +386,8 @@ object CFQTeamServer {
                 """.trimIndent(),
             )
             return response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to update team name: ${e.localizedMessage}")
             return "未知错误，请联系开发者。"
@@ -378,6 +409,8 @@ object CFQTeamServer {
                 """.trimIndent(),
             )
             return response.status == HttpStatusCode.OK
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to update team style: ${e.localizedMessage}")
             return false
@@ -399,6 +432,8 @@ object CFQTeamServer {
                 """.trimIndent(),
             )
             return response.status == HttpStatusCode.OK
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to update team remarks: ${e.localizedMessage}")
             return false
@@ -420,6 +455,8 @@ object CFQTeamServer {
                 """.trimIndent(),
             )
             return response.status == HttpStatusCode.OK
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to update team promotable: ${e.localizedMessage}")
             return false
@@ -437,6 +474,8 @@ object CFQTeamServer {
                 payload = newCourse,
             )
             return response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to update team course: ${e.localizedMessage}")
             return "未知错误，请联系开发者。"
@@ -458,6 +497,8 @@ object CFQTeamServer {
                 """.trimIndent(),
             )
             return response.status == HttpStatusCode.OK
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to set pinned message: ${e.localizedMessage}")
             return false
@@ -474,6 +515,8 @@ object CFQTeamServer {
                 game = game,
             )
             return response.status == HttpStatusCode.OK
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to reset pinned message: ${e.localizedMessage}")
             return false
@@ -490,6 +533,8 @@ object CFQTeamServer {
                 game = game,
             )
             return response.status == HttpStatusCode.OK
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to disband team: ${e.localizedMessage}")
             return false

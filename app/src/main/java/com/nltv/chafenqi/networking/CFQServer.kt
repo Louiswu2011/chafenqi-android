@@ -39,6 +39,7 @@ import kotlin.time.Clock
 import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
 import kotlin.time.ExperimentalTime
+import kotlin.coroutines.cancellation.CancellationException
 
 class CFQServer {
     companion object {
@@ -56,7 +57,8 @@ class CFQServer {
         /** Shared decoder; Json instances are thread-safe and costly to create. */
         val decoder = Json { ignoreUnknownKeys = true }
 
-        val client =
+        // var so tests can swap in a mock engine
+        var client =
             HttpClient(OkHttp) {
                 install(ContentNegotiation) {
                     json()
@@ -142,6 +144,8 @@ class CFQServer {
                 Log.d("CFQServer", "Response headers: ${response.headers}")
                 Log.d("CFQServer", "Response body: ${response.bodyAsText().take(50)}")
                 return response
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch from server, error: $e")
                 throw e
@@ -157,6 +161,8 @@ class CFQServer {
                         "api/stat/version/app/android",
                     ).bodyAsText()
                 deserializer.decodeFromString(responseText)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to obtain latest version data, error: $e")
                 VersionData.current
@@ -195,6 +201,8 @@ class CFQServer {
                             ),
                     )
                 return usernameCheckResponse.status.value == 200
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 return false
             }
@@ -217,6 +225,8 @@ class CFQServer {
                             ),
                     )
                 return registerResponse.bodyAsText() to registerResponse.status.value
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to register user, error: $e")
                 return "未知错误，请联系开发者" to 500
@@ -234,6 +244,8 @@ class CFQServer {
                     )
 
                 return decoder.decodeFromString<UserInfo>(response.bodyAsText())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to get user info, error: $e")
                 return null
@@ -243,6 +255,8 @@ class CFQServer {
         suspend fun apiCheckPremiumTime(token: String): Long =
             try {
                 apiUserInfo(token)?.premiumUntil ?: 0L
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to get premium time: ${e.localizedMessage}")
                 0L
@@ -265,6 +279,8 @@ class CFQServer {
                         token = token
                     )
                 response.status.value == 200
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 false
             }
@@ -289,6 +305,8 @@ class CFQServer {
                             ),
                     )
                 return response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch user option: $param, type: $type, error: ${e.localizedMessage}")
                 null
@@ -314,6 +332,8 @@ class CFQServer {
                         token = token,
                     )
                 response.status.value == 200
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 false
             }
@@ -336,6 +356,8 @@ class CFQServer {
                             ),
                     )
                 response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch game $gameType favorites: ${e.localizedMessage}")
                 null
@@ -361,6 +383,8 @@ class CFQServer {
                             ),
                     )
                 response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to add game $gameType music $musicId to favorites: ${e.localizedMessage}")
                 null
@@ -386,6 +410,8 @@ class CFQServer {
                             ),
                     )
                 response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to remove game $gameType music $musicId to favorites: ${e.localizedMessage}")
                 null
@@ -401,6 +427,8 @@ class CFQServer {
                         token = authToken,
                     )
                 response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch user bind qq: ${e.localizedMessage}")
                 ""
@@ -422,6 +450,8 @@ class CFQServer {
                         token = authToken,
                     )
                 response.status.value == 200
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to bind qq: ${e.localizedMessage}")
                 false
@@ -437,6 +467,8 @@ class CFQServer {
                         token = authToken,
                     )
                 response.status.value == 200
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to unbind qq: ${e.localizedMessage}")
                 false
@@ -484,6 +516,8 @@ class CFQServer {
                     return null
                 }
                 return Json.decodeFromString<T>(response.bodyAsText())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(
                     "CFQServer",
@@ -514,6 +548,8 @@ class CFQServer {
                 return Json
                     .decodeFromString<List<AppAnnouncement>>(json)
                     .sortedByDescending { it.issueDate }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 emptyList()
             }
@@ -527,6 +563,8 @@ class CFQServer {
                         path = "api/resource/chunithm/song-list",
                     )
                 return response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 return ""
             }
@@ -540,6 +578,8 @@ class CFQServer {
                         path = "api/resource/maimai/song-list",
                     )
                 return response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 return ""
             }
@@ -553,6 +593,8 @@ class CFQServer {
                         path = "api/resource/maimai/genre-list",
                     )
                 return response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 return ""
             }
@@ -566,6 +608,8 @@ class CFQServer {
                         path = "api/resource/maimai/version-list",
                     )
                 return response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 return ""
             }
@@ -589,6 +633,8 @@ class CFQServer {
                     1 -> status.maimai >= 0
                     else -> false
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 return false
             }
@@ -608,6 +654,8 @@ class CFQServer {
                         shouldHandleErrorCode = false,
                     )
                 return response.bodyAsText().toBoolean()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to check token cache: ${e.localizedMessage}")
                 return false
@@ -629,6 +677,8 @@ class CFQServer {
                         ),
                     token = authToken,
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to trigger quick upload: ${e.localizedMessage}")
             }
@@ -644,6 +694,8 @@ class CFQServer {
                     path = "api/user/maimai/$contentTag",
                     token = authToken,
                 ).bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch maimai $contentTag music data: $e")
                 return ""
@@ -660,6 +712,8 @@ class CFQServer {
                     path = "api/user/chunithm/$contentTag",
                     token = authToken,
                 ).bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch chunithm music $contentTag data: $e")
                 return ""
@@ -669,6 +723,8 @@ class CFQServer {
         suspend fun fishFetchToken(authToken: String): String {
             try {
                 return apiFetchUserOption(authToken, "fish_token", "string") ?: ""
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch fish token: ${e.localizedMessage}")
                 return ""
@@ -681,6 +737,8 @@ class CFQServer {
         ): Boolean {
             try {
                 return apiUploadUserOption(authToken, "fish_token", fishToken)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to upload fish token: ${e.localizedMessage}")
                 return false
@@ -699,6 +757,8 @@ class CFQServer {
                             ),
                     )
                 return response.bodyAsText()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to get upload time: ${e.localizedMessage}")
                 return "0"
@@ -714,6 +774,8 @@ class CFQServer {
                         token = authToken,
                     )
                 return Json.decodeFromString(response.bodyAsText())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to check upload status: ${e.localizedMessage}")
                 return UserUploadStatus(chunithm = -1, maimai = -1)
@@ -728,6 +790,8 @@ class CFQServer {
                         "api/stat/sponsor",
                     ).bodyAsText()
                 Json.decodeFromString<List<String>>(responseText).distinct().reversed()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Error fetching sponsor list: ${e.localizedMessage}")
                 listOf()
@@ -745,6 +809,8 @@ class CFQServer {
                             ),
                     ).bodyAsText()
                 response
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to get music list version, $e, defaulting to empty.")
                 ""
@@ -778,6 +844,8 @@ class CFQServer {
                         token = authToken
                     )
                 Json.decodeFromString<GameMusicStat>(response.bodyAsText())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(
                     "CFQServer",
@@ -812,6 +880,8 @@ class CFQServer {
                         shouldHandleErrorCode = false,
                     )
                 Json.decodeFromString<MaimaiDiffLeaderboard>(response.bodyAsText())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(
                     "CFQServer",
@@ -844,6 +914,8 @@ class CFQServer {
                         shouldHandleErrorCode = false,
                     )
                 Json.decodeFromString<ChunithmDiffLeaderboard>(response.bodyAsText())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e(
                     "CFQServer",
@@ -893,6 +965,8 @@ class CFQServer {
                         shouldHandleErrorCode = false,
                     )
                 Json.decodeFromString<List<T>>(response.bodyAsText())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch $typeString leaderboard for ${gameName}\n$e")
                 emptyList()
@@ -916,6 +990,8 @@ class CFQServer {
                         token = authToken,
                     )
                 decoder.decodeFromString<List<Comment>>(response.bodyAsText())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch comments for game $gameType music $musicId: ${e.localizedMessage}")
                 emptyList()
@@ -947,6 +1023,8 @@ class CFQServer {
                         token = authToken,
                     )
                 return response.status.value == 200
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to post comment: ${e.localizedMessage}")
                 return false
@@ -970,6 +1048,8 @@ class CFQServer {
                         token = authToken,
                     )
                 return response.status.value == 200
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to delete comment: ${e.localizedMessage}")
                 return false
@@ -990,6 +1070,8 @@ class CFQServer {
                             ),
                     )
                 return Json.decodeFromString<List<Int>>(response.bodyAsText())
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch chart list: ${e.localizedMessage}")
                 return emptyList()

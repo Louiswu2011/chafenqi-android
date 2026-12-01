@@ -35,6 +35,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.core.net.toUri
 import java.util.Locale
+import kotlin.coroutines.cancellation.CancellationException
 
 const val PORTAL_ADDRESS = "http://43.139.107.206:9030/"
 const val ALTERNATIVE_PORTAL_ADDRESS = "http://chafenqi.nltv.online/"
@@ -181,6 +182,8 @@ class UpdaterViewModel : ViewModel() {
                     updateUploadStat()
                     updateQuickUploadStat()
                     delay(10000)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.e("Updater", "Failed to fetch stats, error: $e, skipping...")
                     continue
