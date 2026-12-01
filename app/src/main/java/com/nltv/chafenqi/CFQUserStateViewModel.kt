@@ -1,6 +1,7 @@
 package com.nltv.chafenqi
 
 import android.content.Context
+import android.text.format.DateFormat
 import android.util.Log
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -9,15 +10,24 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import com.google.firebase.crashlytics.crashlytics
 import com.google.firebase.Firebase
+import com.nltv.chafenqi.model.user.chunithm.UserChunithmBestScoreEntry
+import com.nltv.chafenqi.model.user.chunithm.UserChunithmExtraInfo
+import com.nltv.chafenqi.model.user.chunithm.UserChunithmPlayerInfoEntry
+import com.nltv.chafenqi.model.user.chunithm.UserChunithmRatingList
 import com.nltv.chafenqi.model.user.chunithm.UserChunithmRecentScoreEntry
+import com.nltv.chafenqi.model.user.maimai.UserMaimaiBestScoreEntry
+import com.nltv.chafenqi.model.user.maimai.UserMaimaiExtraInfo
+import com.nltv.chafenqi.model.user.maimai.UserMaimaiPlayerInfoEntry
 import com.nltv.chafenqi.model.user.maimai.UserMaimaiRecentScoreEntry
 import com.nltv.chafenqi.networking.CFQServer
-import com.nltv.chafenqi.storage.repository.SongListRepository
 import com.nltv.chafenqi.storage.user.CFQUser
+import com.nltv.chafenqi.storage.user.buildChunithmSnapshot
+import com.nltv.chafenqi.storage.user.buildMaimaiSnapshot
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 
 class CFQUserStateViewModel : ViewModel() {
     val user = CFQUser.getInstance()
@@ -30,29 +40,52 @@ class CFQUserStateViewModel : ViewModel() {
         isLoggedIn = false
     }
 
+    /**
+     * Loads everything in the background and replaces the user's data in one step on the main thread.
+     * If any basic request fails the existing data is left untouched.
+     */
     suspend fun loadMaimaiData(context: Context) {
         val tag = "Login.User.MaimaiData"
         val token = user.token
-        val deserializer = Json { ignoreUnknownKeys = true }
+        val maimai = user.maimai
+        val is24Hour = DateFormat.is24HourFormat(context)
+        val repo = ChafenqiApplication.getRepository()
 
-        val maimai = CFQUser.getInstance().maimai
-
-        var isEmpty = false
-
-        withContext(Dispatchers.IO) {
+        val snapshot = withContext(Dispatchers.IO) {
             try {
-                val infoString = async { CFQServer.apiMaimai("info", token) }
-                val bestString = async { CFQServer.apiMaimai("best", token) }
-                val recentString = async { CFQServer.apiMaimai("recent", token) }
-
-                maimai.info = deserializer.decodeFromString(infoString.await())
-                maimai.best = deserializer.decodeFromString(bestString.await())
-                maimai.recent = deserializer
-                    .decodeFromString<List<UserMaimaiRecentScoreEntry>>(recentString.await())
+                val (infoString, bestString, recentString) = coroutineScope {
+                    val info = async { CFQServer.apiMaimai("info", token) }
+                    val best = async { CFQServer.apiMaimai("best", token) }
+                    val recent = async { CFQServer.apiMaimai("recent", token) }
+                    Triple(info.await(), best.await(), recent.await())
+                }
+                val info: List<UserMaimaiPlayerInfoEntry> = CFQServer.decoder.decodeFromString(infoString)
+                val best: List<UserMaimaiBestScoreEntry> = CFQServer.decoder.decodeFromString(bestString)
+                val recent = CFQServer.decoder
+                    .decodeFromString<List<UserMaimaiRecentScoreEntry>>(recentString)
                     .sortedByDescending { it.timestamp }
-
-                maimai.isBasicEmpty = false
                 Log.i(tag, "Loaded user maimai basic data.")
+
+                var extra: UserMaimaiExtraInfo? = if (!maimai.isExtraEmpty) maimai.extra else null
+                if (user.isPremium) {
+                    try {
+                        extra = CFQServer.decoder.decodeFromString<UserMaimaiExtraInfo>(CFQServer.apiMaimai("extra", token))
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        Log.e(tag, "Error loading user maimai premium data.")
+                    }
+                }
+
+                withContext(Dispatchers.Default) {
+                    buildMaimaiSnapshot(
+                        info, best, recent, extra,
+                        repo.maimaiMusicList.value, repo.maimaiMusicMap.value, is24Hour,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
                 Firebase.crashlytics.apply {
@@ -61,53 +94,60 @@ class CFQUserStateViewModel : ViewModel() {
                     recordException(e)
                 }
                 Log.e(tag, "User maimai data is empty, skipping...")
-                isEmpty = true
+                null
             }
+        }
 
-            if (user.isPremium && !isEmpty) {
-                try {
-                    val extraString = CFQServer.apiMaimai("extra", token)
-
-                    maimai.extra = deserializer.decodeFromString(extraString)
-                    maimai.isExtraEmpty = false
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    Log.e(tag, "Error loading user maimai premium data.")
-                }
-            }
-
-            if (!maimai.isBasicEmpty) {
-                val repo = ChafenqiApplication.getRepository()
-                maimai.addAuxiliaryData(context, repo)
-            }
+        if (snapshot != null) {
+            withContext(Dispatchers.Main.immediate) { maimai.apply(snapshot) }
         }
     }
 
     suspend fun loadChunithmData(context: Context) {
         val tag = "Login.User.ChunithmData"
         val token = user.token
-        val deserializer = Json { ignoreUnknownKeys = true }
+        val chunithm = user.chunithm
+        val is24Hour = DateFormat.is24HourFormat(context)
+        val repo = ChafenqiApplication.getRepository()
 
-        val chunithm = CFQUser.getInstance().chunithm
-
-        var isEmpty = false
-
-        withContext(Dispatchers.IO) {
+        val snapshot = withContext(Dispatchers.IO) {
             try {
-                val infoString = async { CFQServer.apiChunithm("info", token) }
-                val bestString = async { CFQServer.apiChunithm("best", token) }
-                val recentString = async { CFQServer.apiChunithm("recent", token) }
-                val ratingString = async { CFQServer.apiChunithm("rating", token) }
-
-                chunithm.info = deserializer.decodeFromString(infoString.await())
-                chunithm.best = deserializer.decodeFromString(bestString.await())
-                chunithm.recent = deserializer
-                    .decodeFromString<List<UserChunithmRecentScoreEntry>>(recentString.await())
+                val strings = coroutineScope {
+                    val info = async { CFQServer.apiChunithm("info", token) }
+                    val best = async { CFQServer.apiChunithm("best", token) }
+                    val recent = async { CFQServer.apiChunithm("recent", token) }
+                    val rating = async { CFQServer.apiChunithm("rating", token) }
+                    listOf(info.await(), best.await(), recent.await(), rating.await())
+                }
+                val info: List<UserChunithmPlayerInfoEntry> = CFQServer.decoder.decodeFromString(strings[0])
+                val best: List<UserChunithmBestScoreEntry> = CFQServer.decoder.decodeFromString(strings[1])
+                val recent = CFQServer.decoder
+                    .decodeFromString<List<UserChunithmRecentScoreEntry>>(strings[2])
                     .sortedByDescending { it.timestamp }
-                chunithm.rating = deserializer.decodeFromString(ratingString.await())
-
-                chunithm.isBasicEmpty = false
+                val rating: UserChunithmRatingList = CFQServer.decoder.decodeFromString(strings[3])
                 Log.i(tag, "Loaded user chunithm basic data.")
+
+                var extra: UserChunithmExtraInfo? = if (!chunithm.isExtraEmpty) chunithm.extra else null
+                if (user.isPremium) {
+                    try {
+                        extra = CFQServer.decoder.decodeFromString<UserChunithmExtraInfo>(CFQServer.apiChunithm("extra", token))
+                        Log.i(tag, "Loaded user chunithm premium data.")
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        e.printStackTrace()
+                        Log.e(tag, "Error loading user chunithm premium data.")
+                    }
+                }
+
+                withContext(Dispatchers.Default) {
+                    buildChunithmSnapshot(
+                        info, best, recent, rating, extra,
+                        repo.chunithmMusicList.value, repo.chunithmMusicMap.value, is24Hour,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 e.printStackTrace()
                 Firebase.crashlytics.apply {
@@ -116,43 +156,12 @@ class CFQUserStateViewModel : ViewModel() {
                     recordException(e)
                 }
                 Log.e(tag, "User chunithm data is empty, skipping...")
-                isEmpty = true
+                null
             }
+        }
 
-            if (user.isPremium && !isEmpty) {
-                try {
-                    val extraString = CFQServer.apiChunithm("extra", token)
-
-                    chunithm.extra = deserializer.decodeFromString(extraString)
-                    chunithm.isExtraEmpty = false
-                    Log.i(tag, "Loaded user chunithm premium data.")
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                    Log.e(tag, "Error loading user chunithm premium data.")
-                }
-            }
-
-            if (!chunithm.isBasicEmpty) {
-                val repo = ChafenqiApplication.getRepository()
-                chunithm.addAuxiliaryData(context, repo)
-
-                chunithm.best = chunithm.best.filterNot { it.associatedMusicEntry.isWE }
-                chunithm.recent = chunithm.recent.filterNot { it.associatedMusicEntry.isWE }
-
-                val bestFiltered = chunithm.best.filterNot { it.associatedMusicEntry.isWE }
-                val newFiltered = chunithm.recent.filterNot { it.associatedMusicEntry.isWE }
-                val candidateFiltered = chunithm.rating.candidate.filterNot { it.associatedMusicEntry.isWE }
-
-                if (bestFiltered.size != chunithm.rating.best.size || 
-                    newFiltered.size != chunithm.rating.new.size ||
-                    candidateFiltered.size != chunithm.rating.candidate.size) {
-                    chunithm.rating = chunithm.rating.copy(
-                        best = chunithm.rating.best.filterNot { it.associatedMusicEntry.isWE },
-                        new = chunithm.rating.new.filterNot { it.associatedMusicEntry.isWE },
-                        candidate = chunithm.rating.candidate.filterNot { it.associatedMusicEntry.isWE }
-                    )
-                }
-            }
+        if (snapshot != null) {
+            withContext(Dispatchers.Main.immediate) { chunithm.apply(snapshot) }
         }
     }
 }
