@@ -1,5 +1,6 @@
 package com.nltv.chafenqi.tile
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.ClipboardManager
 import android.content.Intent
@@ -76,6 +77,8 @@ class UpdaterTileService : TileService() {
         }
     }
 
+    // The Intent overload is only used below API 34, where the PendingIntent one does not exist.
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     private fun launchAndCollapse(intent: Intent) {
         try {
             if (Build.VERSION.SDK_INT >= 34) {
