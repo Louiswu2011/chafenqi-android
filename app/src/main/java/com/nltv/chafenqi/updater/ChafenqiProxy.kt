@@ -3,32 +3,49 @@ package com.nltv.chafenqi.updater
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.VpnService
-import android.os.Binder
-import android.os.IBinder
-import android.os.Parcel
+import android.content.ComponentName
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.service.quicksettings.TileService
+import com.nltv.chafenqi.tile.UpdaterTileService
 import android.os.PowerManager
 import android.os.PowerManager.WakeLock
-import android.os.RemoteException
-import androidx.preference.PreferenceManager
-import android.text.TextUtils
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.nltv.chafenqi.ChafenqiApplication
 import com.nltv.chafenqi.R
 import java.io.IOException
-import androidx.core.content.edit
 
 class ChafenqiProxy : VpnService() {
-    private val PREF_RUNNING = "pref_running"
-    private val TAG = "ChafenqiProxy.Service"
-    private val ACTION_START = "start"
-    private val ACTION_STOP = "stop"
+    companion object {
+        private const val TAG = "ChafenqiProxy.Service"
+        private const val ACTION_START = "start"
+        private const val ACTION_STOP = "stop"
+        private const val NOTIFICATION_ID = 101
+
+        init {
+            System.loadLibrary("tun2http")
+        }
+
+        fun start(context: Context) {
+            val intent = Intent(context, ChafenqiProxy::class.java)
+            intent.action = ACTION_START
+            context.startForegroundService(intent)
+        }
+
+        fun stop(context: Context) {
+            // Only talk to the service when it is running, otherwise startForeground would never be called.
+            if (!ProxyState.instance.running.value) return
+            val intent = Intent(context, ChafenqiProxy::class.java)
+            intent.action = ACTION_STOP
+            context.startService(intent)
+        }
+    }
 
     @Volatile
     private var wlInstance: WakeLock? = null
@@ -50,23 +67,6 @@ class ChafenqiProxy : VpnService() {
         return wlInstance
     }
 
-    init {
-        System.loadLibrary("tun2http")
-    }
-
-
-    fun start(context: Context) {
-        val intent = Intent(context, ChafenqiProxy::class.java)
-        intent.action = ACTION_START
-        context.startForegroundService(intent)
-    }
-
-    fun stop(context: Context) {
-        val intent = Intent(context, ChafenqiProxy::class.java)
-        intent.action = ACTION_STOP
-        context.startForegroundService(intent)
-    }
-
     private external fun jni_init()
 
     private external fun jni_start(
@@ -83,32 +83,50 @@ class ChafenqiProxy : VpnService() {
 
     private external fun jni_done()
 
-    override fun onBind(intent: Intent?): IBinder {
-        return ServiceBinder()
+    private fun cleanup() {
+        val pfd = vpn
+        if (pfd != null) {
+            stopNative(pfd)
+            stopVPN(pfd)
+        }
+        vpn = null
+        ProxyState.instance.onStopped()
     }
 
-    private fun start() {
-        if (vpn == null) {
-            lastBuilder = getBuilder()
-            vpn = startVPN(lastBuilder)
-            checkNotNull(vpn) { getString(R.string.msg_start_failed) }
-            startNative(vpn!!)
+    private fun startProxy() {
+        if (vpn != null) return
+        if (VpnService.prepare(this) != null) {
+            Log.w(TAG, "VPN permission not granted, stopping")
+            giveUp()
+            return
         }
+        val pfd = try {
+            startVPN(getBuilder())
+        } catch (ex: SecurityException) {
+            Log.w(TAG, "establish denied: $ex")
+            null
+        }
+        if (pfd == null) {
+            Log.w(TAG, "Failed to establish VPN, stopping")
+            giveUp()
+            return
+        }
+        vpn = pfd
+        startNative(pfd)
+        ProxyState.instance.onStarted()
     }
 
-    private fun stop() {
-        if (vpn != null) {
-            stopNative(vpn!!)
-            stopVPN(vpn!!)
-            vpn = null
-        }
-        stopForeground(Service.STOP_FOREGROUND_REMOVE)
+    private fun giveUp() {
+        cleanup()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onRevoke() {
         Log.i(TAG, "Revoke")
-        stop()
-        vpn = null
+        cleanup()
+        ProxyState.instance.onRevoked()
+        stopForeground(STOP_FOREGROUND_REMOVE)
         super.onRevoke()
     }
 
@@ -157,11 +175,7 @@ class ChafenqiProxy : VpnService() {
     private fun startNative(vpn: ParcelFileDescriptor) {
         val proxyHost = "43.139.107.206"
         val proxyPort = 8999
-        if (!TextUtils.isEmpty(proxyHost)) {
-            val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-            jni_start(vpn.fd, false, 3, proxyHost, proxyPort)
-            prefs.edit { putBoolean(PREF_RUNNING, true) }
-        }
+        jni_start(vpn.fd, false, 3, proxyHost, proxyPort)
     }
 
     private fun stopNative(vpn: ParcelFileDescriptor) {
@@ -169,16 +183,9 @@ class ChafenqiProxy : VpnService() {
             jni_stop(vpn.fd)
         } catch (ex: Throwable) {
             // File descriptor might be closed
-            Log.e(
-                TAG, """
-     $ex
-     ${Log.getStackTraceString(ex)}
-     """.trimIndent()
-            )
+            Log.e(TAG, "jni_stop failed: $ex\n${Log.getStackTraceString(ex)}")
             jni_stop(-1)
         }
-        val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-        prefs.edit { putBoolean(PREF_RUNNING, false) }
     }
 
     private fun stopVPN(pfd: ParcelFileDescriptor) {
@@ -195,13 +202,13 @@ class ChafenqiProxy : VpnService() {
         }
     }
 
-    // Called from native code
+    // Called from native code, possibly on a native thread: never call jni_stop from here.
     @Suppress("unused")
     private fun nativeExit(reason: String?) {
         Log.w(TAG, "Native exit reason=$reason")
         if (reason != null) {
-            val prefs = PreferenceManager.getDefaultSharedPreferences(this)
-            prefs.edit { putBoolean("enabled", false) }
+            ProxyState.instance.onNativeExit(reason)
+            Handler(Looper.getMainLooper()).post { giveUp() }
         }
     }
 
@@ -220,15 +227,27 @@ class ChafenqiProxy : VpnService() {
         // Native init
         jni_init()
         super.onCreate()
+        ProxyState.instance.onChange = { _ ->
+            try {
+                TileService.requestListeningState(
+                    applicationContext,
+                    ComponentName(applicationContext, UpdaterTileService::class.java)
+                )
+            } catch (ex: Throwable) {
+                Log.w(TAG, "requestListeningState failed: $ex")
+            }
+        }
+    }
+
+    private fun buildNotification(): Notification {
         val channelId = createNotificationChannel(this)
-        val notificationBuilder = NotificationCompat.Builder(this, channelId)
-        val notification = notificationBuilder.setOngoing(true)
+        return NotificationCompat.Builder(this, channelId)
+            .setOngoing(true)
             .setSmallIcon(R.drawable.app_icon)
             .setCategory(Notification.CATEGORY_SERVICE)
             .setContentTitle("查分器代理")
             .setContentText("代理正在运行中")
             .build()
-        startForeground(101, notification)
     }
 
     private fun createNotificationChannel(
@@ -248,53 +267,29 @@ class ChafenqiProxy : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.i(TAG, "Received $intent")
         if (intent == null) {
-            return START_STICKY
-        }
-        if (ACTION_START == intent.action) {
-            start()
-        }
-        if (ACTION_STOP == intent.action) {
-            stop()
             stopSelf()
+            return START_NOT_STICKY
         }
-        return START_STICKY
+        when (intent.action) {
+            ACTION_START -> {
+                // Must be called promptly after startForegroundService.
+                startForeground(NOTIFICATION_ID, buildNotification())
+                startProxy()
+            }
+            ACTION_STOP -> giveUp()
+        }
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         Log.i(TAG, "Destroy")
         try {
-            if (vpn != null) {
-                stopNative(vpn!!)
-                stopVPN(vpn!!)
-                vpn = null
-            }
+            cleanup()
         } catch (ex: Throwable) {
-            Log.e(
-                TAG, """
-     $ex
-     ${Log.getStackTraceString(ex)}
-     """.trimIndent()
-            )
+            Log.e(TAG, "cleanup failed: $ex\n${Log.getStackTraceString(ex)}")
         }
+        ProxyState.instance.onChange = {}
         jni_done()
         super.onDestroy()
-    }
-
-    class ServiceBinder : Binder() {
-        @Throws(RemoteException::class)
-        public override fun onTransact(
-            code: Int,
-            data: Parcel,
-            reply: Parcel?,
-            flags: Int
-        ): Boolean {
-            // see Implementation of android.net.VpnService.Callback.onTransact()
-            if (code == LAST_CALL_TRANSACTION) {
-                ChafenqiProxy().onRevoke()
-                return true
-            }
-            return super.onTransact(code, data, reply, flags)
-        }
-
     }
 }

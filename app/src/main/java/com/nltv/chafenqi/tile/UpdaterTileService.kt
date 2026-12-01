@@ -1,59 +1,108 @@
 package com.nltv.chafenqi.tile
 
 import android.app.PendingIntent
-import android.content.ClipData
-import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
-import android.net.Uri
 import android.net.VpnService
-import android.os.PersistableBundle
-import androidx.preference.PreferenceManager
+import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
-import com.nltv.chafenqi.storage.user.CFQUser
-import com.nltv.chafenqi.updater.ChafenqiProxy
-import com.nltv.chafenqi.view.updater.PORTAL_ADDRESS
-import kotlinx.coroutines.DelicateCoroutinesApi
-import kotlinx.coroutines.GlobalScope
-import kotlinx.coroutines.launch
-import me.zhanghai.compose.preference.getPreferenceFlow
+import android.widget.Toast
 import androidx.core.net.toUri
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.preference.PreferenceManager
+import com.nltv.chafenqi.cacheStore
+import com.nltv.chafenqi.updater.ChafenqiProxy
+import com.nltv.chafenqi.updater.ProxyState
+import com.nltv.chafenqi.updater.buildUploadLink
+import com.nltv.chafenqi.updater.sensitiveClipData
+import com.nltv.chafenqi.view.updater.PORTAL_ADDRESS
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import me.zhanghai.compose.preference.getPreferenceFlow
 
 class UpdaterTileService : TileService() {
-    private var isVpnRunning = false
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var listenJob: Job? = null
 
     override fun onStartListening() {
         super.onStartListening()
-        qsTile.label = "传分代理"
-        qsTile.contentDescription = qsTile.label
-        qsTile.state = if (isVpnRunning) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        qsTile.updateTile()
+        refreshTile(ProxyState.instance.running.value)
+        listenJob?.cancel()
+        listenJob = serviceScope.launch {
+            ProxyState.instance.running.collect { refreshTile(it) }
+        }
+    }
+
+    override fun onStopListening() {
+        listenJob?.cancel()
+        listenJob = null
+        super.onStopListening()
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun refreshTile(running: Boolean) {
+        val tile = qsTile ?: return
+        tile.label = "传分代理"
+        tile.contentDescription = tile.label
+        tile.state = if (running) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.updateTile()
     }
 
     override fun onClick() {
         super.onClick()
-        qsTile.state =
-            if (qsTile.state == Tile.STATE_INACTIVE) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
-        isVpnRunning = if (qsTile.state == Tile.STATE_ACTIVE) {
-            startVPN()
-            doExtraActions()
-            true
-        } else {
-            stopVPN()
-            false
+        if (ProxyState.instance.running.value) {
+            ChafenqiProxy.stop(applicationContext)
+            return
         }
-        qsTile.updateTile()
+        val prepareIntent = VpnService.prepare(applicationContext)
+        if (prepareIntent != null) {
+            // First time: only ask for permission, the user taps the tile again afterwards.
+            launchAndCollapse(prepareIntent)
+        } else {
+            ChafenqiProxy.start(applicationContext)
+            doExtraActions()
+        }
     }
 
-    @OptIn(DelicateCoroutinesApi::class)
+    private fun launchAndCollapse(intent: Intent) {
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                val pendingIntent = PendingIntent.getActivity(
+                    applicationContext,
+                    0,
+                    intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                )
+                startActivityAndCollapse(pendingIntent)
+            } else {
+                intent.flags = intent.flags or Intent.FLAG_ACTIVITY_NEW_TASK
+                @Suppress("DEPRECATION")
+                startActivityAndCollapse(intent)
+            }
+        } catch (e: Exception) {
+            Log.e("TileService", "Cannot launch activity, error: $e")
+        }
+    }
+
     private fun doExtraActions() {
-        GlobalScope.launch {
-            val settings = PreferenceManager.getDefaultSharedPreferences(applicationContext).getPreferenceFlow()
-            val token = CFQUser.getInstance().token
-            val clipboardManager =
-                applicationContext.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        serviceScope.launch {
+            val settings =
+                PreferenceManager.getDefaultSharedPreferences(applicationContext).getPreferenceFlow()
+            val token = withContext(Dispatchers.IO) {
+                applicationContext.cacheStore.data.first()[stringPreferencesKey("cachedToken")]
+            }
 
             val qsInheritBaseSettings = settings.value.get<Boolean>("qsInheritBaseSettings")
             val qsCopyTargetGame = settings.value.get<Int>("qsCopyTargetGame") ?: 0
@@ -75,62 +124,20 @@ class UpdaterTileService : TileService() {
                 syncToFish = if (updaterShouldForward == true) 1 else 0
             }
 
-            // Log.i("TileService", "$token, $qsInheritBaseSettings, $qsCopyTargetGame, $qsCopyToClipboard, $qsShouldForward, $qsShouldAutoJump, $updaterShouldForward, $updaterShouldAutoJump")
-            // Log.i("TileService", "$autoJump, $syncToFish")
-
             if (qsCopyToClipboard == true) {
-                val link = PORTAL_ADDRESS.toUri()
-                    .buildUpon()
-                    .appendPath(if (qsCopyTargetGame == 0) "upload_chunithm" else "upload_maimai")
-                    .appendQueryParameter("jwt", token)
-                    .appendQueryParameter("forwarding", syncToFish.toString())
-                    .build()
-                    .toString()
-                val clipData = ClipData.newPlainText(link, link).apply {
-                    description.extras = PersistableBundle().apply {
-                        putBoolean(ClipDescription.MIMETYPE_TEXT_PLAIN, true)
-                    }
+                val link = buildUploadLink(PORTAL_ADDRESS, qsCopyTargetGame, token, syncToFish)
+                if (link == null) {
+                    Toast.makeText(applicationContext, "请先打开 App 登录", Toast.LENGTH_SHORT).show()
+                } else {
+                    val clipboardManager =
+                        applicationContext.getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboardManager.setPrimaryClip(sensitiveClipData("传分链接", link))
                 }
-                clipboardManager.setPrimaryClip(clipData)
-                // Log.i("TileService", link)
             }
 
             if (autoJump) {
-                try {
-                    val intent = Intent(Intent.ACTION_VIEW)
-                    intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-                    intent.data = "weixin://".toUri()
-                    if (android.os.Build.VERSION.SDK_INT >= 34) {
-                        val pendingIntent = PendingIntent.getBroadcast(
-                            applicationContext,
-                            0,
-                            intent,
-                            PendingIntent.FLAG_IMMUTABLE
-                        )
-                        startActivityAndCollapse(pendingIntent)
-                    } else {
-                        startActivity(intent)
-                    }
-                } catch (e: Exception) {
-                    Log.e("TileService", "Cannot open weixin, error: $e")
-                }
+                launchAndCollapse(Intent(Intent.ACTION_VIEW, "weixin://".toUri()))
             }
-        }
-    }
-
-    private fun startVPN() {
-        val intent = VpnService.prepare(applicationContext)
-        intent?.flags = Intent.FLAG_ACTIVITY_NEW_TASK
-        intent?.also { startActivity(it) }.run {
-            Intent(applicationContext, ChafenqiProxy::class.java).also {
-                ChafenqiProxy().start(applicationContext)
-            }
-        }
-    }
-
-    private fun stopVPN() {
-        Intent(applicationContext, ChafenqiProxy::class.java).also {
-            ChafenqiProxy().stop(applicationContext)
         }
     }
 }

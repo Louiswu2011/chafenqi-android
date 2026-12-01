@@ -60,7 +60,7 @@ fun UpdaterQRCodePage(snackbarHostState: SnackbarHostState) {
 
     val shouldUseAlternativeUrl by store.uploadShouldUseAlternativeUrl.collectAsStateWithLifecycle(initialValue = false)
 
-    val maiQrCodePainter = rememberQrCodePainter(model.buildUri(1, shouldUseAlternativeUrl)) {
+    val maiQrCodePainter = rememberQrCodePainter(model.buildUri(1, shouldUseAlternativeUrl) ?: "") {
         logo {
             painter = logoPainter
             padding = QrLogoPadding.Natural(.1f)
@@ -76,7 +76,7 @@ fun UpdaterQRCodePage(snackbarHostState: SnackbarHostState) {
             dark = QrBrush.solid(nameplateMaimaiBottomColor)
         }
     }
-    val chuQrCodePainter = rememberQrCodePainter(model.buildUri(0, shouldUseAlternativeUrl)) {
+    val chuQrCodePainter = rememberQrCodePainter(model.buildUri(0, shouldUseAlternativeUrl) ?: "") {
         logo {
             painter = logoPainter
             padding = QrLogoPadding.Natural(.1f)

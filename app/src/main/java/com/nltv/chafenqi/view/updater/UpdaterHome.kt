@@ -1,7 +1,6 @@
 package com.nltv.chafenqi.view.updater
 
 import android.app.Activity
-import android.content.ClipData
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -58,6 +57,7 @@ import com.michaelflisar.composepreferences.screen.button.PreferenceButton
 import com.michaelflisar.composepreferences.screen.list.PreferenceList
 import com.nltv.chafenqi.networking.CFQServer
 import com.nltv.chafenqi.storage.SettingsStore
+import com.nltv.chafenqi.updater.sensitiveClipData
 import com.nltv.chafenqi.view.home.HomeNavItem
 import com.nltv.chafenqi.view.settings.GAME_LIST
 import kotlinx.coroutines.launch
@@ -162,28 +162,25 @@ fun PreferenceGroupScope.UpdaterProxyGroup(snackbarHostState: SnackbarHostState)
 
 @Composable
 fun PreferenceGroupScope.ProxyToggle() {
-    var isVpnOn by remember {
-        mutableStateOf(false)
-    }
-
     val model: UpdaterViewModel = viewModel()
     val context = LocalContext.current
+    val isVpnOn by model.isProxyRunning.collectAsStateWithLifecycle()
 
     val vpnLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult(),
         onResult = {
             if (it.resultCode == Activity.RESULT_OK) {
                 model.startVPN(context)
-                isVpnOn = true
             }
         })
     PreferenceBool(
         value = isVpnOn,
         onValueChange = { value ->
-            isVpnOn = value
-            if (isVpnOn) {
+            if (value) {
                 val intent = model.prepareVPN(context)
-                intent?.also { vpnLauncher.launch(it) } ?: run {
+                if (intent != null) {
+                    vpnLauncher.launch(intent)
+                } else {
                     model.startVPN(context)
                 }
             } else {
@@ -205,29 +202,27 @@ fun PreferenceGroupScope.UpdaterClipboardGroup(snackbarHostState: SnackbarHostSt
 
     val shouldUseAlternativeUrl by store.uploadShouldUseAlternativeUrl.collectAsStateWithLifecycle(initialValue = false)
 
-    fun makeToast() {
-        scope.launch { snackbarHostState.showSnackbar("已复制到剪贴板") }
+    fun copyLink(label: String, mode: Int) {
+        val link = model.buildUri(mode, shouldUseAlternativeUrl)
+        scope.launch {
+            if (link == null) {
+                snackbarHostState.showSnackbar("请先登录")
+            } else {
+                clipboardManager.setClipEntry(ClipEntry(sensitiveClipData(label, link)))
+                snackbarHostState.showSnackbar("已复制到剪贴板")
+            }
+        }
     }
 
     PreferenceSection(title = "链接和二维码") {
 
         PreferenceButton(
-            onClick = {
-                scope.launch {
-                    clipboardManager.setClipEntry(ClipEntry(ClipData.newPlainText("舞萌DX链接", model.buildUri(1, shouldUseAlternativeUrl))))
-                }
-                makeToast()
-            },
+            onClick = { copyLink("舞萌DX链接", 1) },
             title = "复制舞萌DX链接",
             icon = { Icon(imageVector = Icons.Default.Link, contentDescription = "复制舞萌DX链接") }
         )
         PreferenceButton(
-            onClick = {
-                scope.launch {
-                    clipboardManager.setClipEntry(ClipEntry(ClipData.newPlainText("中二节奏链接", model.buildUri(0, shouldUseAlternativeUrl))))
-                }
-                makeToast()
-            },
+            onClick = { copyLink("中二节奏链接", 0) },
             title = "复制中二节奏链接",
             icon = {
                 Icon(
