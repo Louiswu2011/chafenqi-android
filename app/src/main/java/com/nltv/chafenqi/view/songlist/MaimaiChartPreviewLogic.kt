@@ -11,6 +11,8 @@ sealed interface PlayerMessage {
     data object Ready : PlayerMessage
     data object Close : PlayerMessage
     data class Error(val message: String) : PlayerMessage
+    /** Result of the auto bench mode; [reportJson] is the player's `report` object serialized as-is. */
+    data class Bench(val reportJson: String) : PlayerMessage
 }
 
 /** Pure logic of the maimai chart preview prototype (URL building, message parsing, type mapping). */
@@ -25,13 +27,20 @@ object MaimaiChartPreviewLogic {
         else -> null
     }
 
-    fun buildUrl(musicId: Int, type: String, levelIndex: Int, debug: Boolean = false): String {
+    fun buildUrl(musicId: Int, type: String, levelIndex: Int,
+        debug: Boolean = false,
+        bench: Boolean = false,
+        scale: Double? = null
+    ): String {
         val sb = StringBuilder(BASE_URL)
             .append("?musicId=").append(musicId)
             .append("&type=").append(type)
             .append("&levelIndex=").append(levelIndex)
             .append("&fallback=sample")
-        if (debug) sb.append("&debug=1")
+        // The player only honours bench=1 together with debug=1.
+        if (bench) sb.append("&bench=1")
+        if (debug || bench) sb.append("&debug=1")
+        if (scale != null) sb.append("&scale=").append(scale)
         return sb.toString()
     }
 
@@ -56,6 +65,7 @@ object MaimaiChartPreviewLogic {
                     ""
                 }
             )
+            "bench" -> obj["report"]?.let { PlayerMessage.Bench(it.toString()) }
             else -> null
         }
     }

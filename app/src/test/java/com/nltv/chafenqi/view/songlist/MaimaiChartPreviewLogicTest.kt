@@ -61,4 +61,32 @@ class MaimaiChartPreviewLogicTest {
         assertNull(MaimaiChartPreviewLogic.parseMessage("[]"))
         assertNull(MaimaiChartPreviewLogic.parseMessage(""))
     }
+
+    @Test
+    fun buildUrl_benchAndScale() {
+        val url = MaimaiChartPreviewLogic.buildUrl(900002, "DX", 3, bench = true, scale = 3.0)
+        assertEquals(true, url.contains("&bench=1"))
+        assertEquals(true, url.contains("&debug=1"))
+        assertEquals(true, url.endsWith("&scale=3.0"))
+        val plain = MaimaiChartPreviewLogic.buildUrl(1, "SD", 0)
+        assertEquals(false, plain.contains("bench"))
+        assertEquals(false, plain.contains("scale"))
+    }
+
+    @Test
+    fun buildUrl_benchDoesNotDuplicateDebug() {
+        val url = MaimaiChartPreviewLogic.buildUrl(1, "SD", 0, debug = true, bench = true)
+        assertEquals(1, Regex("debug=1").findAll(url).count())
+    }
+
+    @Test
+    fun parseMessage_benchKeepsReport() {
+        val msg = MaimaiChartPreviewLogic.parseMessage("""{"type":"bench","report":{"fps":59.5,"seeks":[1,2]}}""")
+        assertEquals(PlayerMessage.Bench("""{"fps":59.5,"seeks":[1,2]}"""), msg)
+    }
+
+    @Test
+    fun parseMessage_benchWithoutReport() {
+        assertNull(MaimaiChartPreviewLogic.parseMessage("""{"type":"bench"}"""))
+    }
 }

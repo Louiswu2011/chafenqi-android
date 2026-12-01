@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Debug-only chart player benchmark entry:
+             adb shell am start -n com.nltv.chafenqi/com.nltv.chafenqi.debug.ChartBenchActivity (optional float extra: scale) -->
+        <activity
+            android:name="com.nltv.chafenqi.debug.ChartBenchActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Chafenqi" />
+    </application>
+
+</manifest>
