@@ -3,6 +3,7 @@ package com.nltv.chafenqi.view.songlist
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
+import android.view.ViewGroup
 import android.os.Looper
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceError
@@ -46,7 +47,15 @@ fun ChartPlayerWebView(
     val currentOnMessage by rememberUpdatedState(onMessage)
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val webView = remember {
-        WebView(context).also { it.setBackgroundColor(android.graphics.Color.BLACK) }
+        WebView(context).also {
+            // AndroidView defaults to WRAP_CONTENT, which makes WebView lay the page out with a 0px
+            // initial containing block (html/body height: 100% collapse, black screen).
+            it.layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            it.setBackgroundColor(android.graphics.Color.BLACK)
+        }
     }
 
     DisposableEffect(webView) {
