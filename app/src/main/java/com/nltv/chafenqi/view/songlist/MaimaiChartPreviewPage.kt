@@ -1,6 +1,7 @@
 package com.nltv.chafenqi.view.songlist
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
@@ -36,6 +37,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.navigation.NavController
 import androidx.webkit.WebViewAssetLoader
+import java.io.ByteArrayInputStream
+import java.io.IOException
 import com.nltv.chafenqi.BuildConfig
 import com.nltv.chafenqi.ChafenqiApplication
 
@@ -95,7 +98,8 @@ fun MaimaiChartPreviewPage(
             override fun shouldInterceptRequest(
                 view: WebView,
                 request: WebResourceRequest
-            ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+            ): WebResourceResponse? =
+                serveAudioWithRange(context, request) ?: assetLoader.shouldInterceptRequest(request.url)
 
             override fun shouldOverrideUrlLoading(
                 view: WebView,
@@ -164,6 +168,43 @@ fun MaimaiChartPreviewPage(
         )
         errorText?.let { text ->
             PreviewError(text = text, onBack = { navController.navigateUp() })
+        }
+    }
+}
+
+/**
+ * AssetsPathHandler ignores `Range` and always answers 200 with the whole file, which makes Chromium treat
+ * the audio as unseekable. Serve .wav assets ourselves with 200/206/416 and `Accept-Ranges`.
+ */
+private fun serveAudioWithRange(context: Context, request: WebResourceRequest): WebResourceResponse? {
+    val path = request.url.path ?: return null
+    if (!path.startsWith("/assets/chart-player/") || !path.endsWith(".wav")) return null
+    val bytes = try {
+        context.assets.open(path.removePrefix("/assets/")).use { it.readBytes() }
+    } catch (e: IOException) {
+        return null
+    }
+    val total = bytes.size.toLong()
+    val rangeHeader = request.requestHeaders.entries
+        .firstOrNull { it.key.equals("Range", ignoreCase = true) }?.value
+    val range = rangeHeader?.let { ByteRangeParser.parse(it, total) }
+    val headers = mutableMapOf("Accept-Ranges" to "bytes")
+    return when (range) {
+        null -> {
+            headers["Content-Length"] = total.toString()
+            WebResourceResponse("audio/wav", null, 200, "OK", headers, ByteArrayInputStream(bytes))
+        }
+        ByteRangeParser.Unsatisfiable -> {
+            headers["Content-Range"] = "bytes */$total"
+            WebResourceResponse("audio/wav", null, 416, "Range Not Satisfiable", headers, ByteArrayInputStream(ByteArray(0)))
+        }
+        is ByteRange -> {
+            headers["Content-Range"] = range.contentRange(total)
+            headers["Content-Length"] = range.length.toString()
+            WebResourceResponse(
+                "audio/wav", null, 206, "Partial Content", headers,
+                ByteArrayInputStream(bytes, range.start.toInt(), range.length.toInt())
+            )
         }
     }
 }
