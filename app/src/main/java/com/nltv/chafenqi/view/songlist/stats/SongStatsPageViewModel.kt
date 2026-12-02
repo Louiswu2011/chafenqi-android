@@ -10,30 +10,19 @@ import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.nltv.chafenqi.ChafenqiApplication
 import com.nltv.chafenqi.data.GameMusicStat
 import com.nltv.chafenqi.data.leaderboard.ChunithmDiffLeaderboard
 import com.nltv.chafenqi.data.leaderboard.MaimaiDiffLeaderboard
 import com.nltv.chafenqi.networking.CFQServer
-import com.nltv.chafenqi.ChafenqiApplication
-import com.nltv.chafenqi.storage.songlist.chunithm.ChunithmMusicEntry
-import com.nltv.chafenqi.storage.songlist.maimai.MaimaiMusicEntry
 import com.nltv.chafenqi.storage.user.CFQUser
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-data class SongStatsUiState(
-    val doneLoadingLeaderboard: Boolean = false,
-    val doneLoadingStats: Boolean = false,
-    val chunithmMusicEntry: ChunithmMusicEntry = ChunithmMusicEntry(),
-    val chunithmDiffLeaderboard: ChunithmDiffLeaderboard = listOf(),
-    val chunithmMusicStat: GameMusicStat = GameMusicStat(),
-    val maimaiMusicEntry: MaimaiMusicEntry = MaimaiMusicEntry(),
-    val maimaiDiffLeaderboard: MaimaiDiffLeaderboard = listOf(),
-    val maimaiMusicStat: GameMusicStat = GameMusicStat()
-)
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import java.io.IOException
 
 data class SongStatsTabItem(
     val title: String,
@@ -42,10 +31,19 @@ data class SongStatsTabItem(
 )
 
 class SongStatsPageViewModel : ViewModel() {
-    private val _uiState = MutableStateFlow(SongStatsUiState())
-    val statsState = _uiState.asStateFlow()
+    private val repository = ChafenqiApplication.getRepository()
+    val chunithmSongs = repository.chunithmMusicList
+    val maimaiSongs = repository.maimaiMusicList
 
-    val token = CFQUser.getInstance().token
+    private val token = CFQUser.getInstance().token
+
+    private val chunithmLeaderboard = SongRequestCache<ChunithmDiffLeaderboard>()
+    private val maimaiLeaderboard = SongRequestCache<MaimaiDiffLeaderboard>()
+    private val musicStats = SongRequestCache<GameMusicStat>()
+
+    internal val chunithmLeaderboards = chunithmLeaderboard.results
+    internal val maimaiLeaderboards = maimaiLeaderboard.results
+    internal val stats = musicStats.results
 
     val statsTabs = listOf(
         SongStatsTabItem(
@@ -65,95 +63,55 @@ class SongStatsPageViewModel : ViewModel() {
         )
     )
 
-    fun loadSong(mode: Int, index: Int) {
-        if (mode == 0 && ChafenqiApplication.getRepository().chunithmMusicList.value.isNotEmpty()) {
-            val chuMusic = ChafenqiApplication.getRepository().chunithmMusicList.value.getOrNull(index)
-            if (chuMusic != null) {
-                _uiState.update { currentValue ->
-                    currentValue.copy(
-                        chunithmMusicEntry = chuMusic
-                    )
+    internal fun fetchLeaderboard(chart: SongChartKey) {
+        viewModelScope.launch {
+            val queries = mapOf(
+                "music_id" to chart.musicId.toString(),
+                "level_index" to chart.difficulty.toString()
+            )
+            when (chart.mode) {
+                0 -> chunithmLeaderboard.load(chart) {
+                    fetchSongData("chunithm", "leaderboard", queries)
                 }
-            }
-        } else if (mode == 1 && ChafenqiApplication.getRepository().maimaiMusicList.value.isNotEmpty()) {
-            val maiMusic = ChafenqiApplication.getRepository().maimaiMusicList.value.getOrNull(index)
-            if (maiMusic != null) {
-                _uiState.update { currentValue ->
-                    currentValue.copy(
-                        maimaiMusicEntry = maiMusic
-                    )
+
+                1 -> maimaiLeaderboard.load(chart) {
+                    fetchSongData("maimai", "leaderboard", queries + ("type" to chart.type))
                 }
             }
         }
     }
 
-    fun fetchLeaderboard(mode: Int, index: Int, difficulty: Int, type: String = "") {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (mode == 0 && ChafenqiApplication.getRepository().chunithmMusicList.value.isNotEmpty()) {
-                val chuMusic = ChafenqiApplication.getRepository().chunithmMusicList.value.getOrNull(index)
-                if (chuMusic != null) {
-                    val result = CFQServer.apiChunithmLeaderboard(token, chuMusic.musicId, difficulty)
-                    _uiState.update { currentValue ->
-                        currentValue.copy(
-                            doneLoadingLeaderboard = true,
-                            chunithmDiffLeaderboard = result
-                        )
-                    }
-                }
-            } else if (mode == 1 && ChafenqiApplication.getRepository().maimaiMusicList.value.isNotEmpty()) {
-                val maiMusic = ChafenqiApplication.getRepository().maimaiMusicList.value.getOrNull(index)
-                if (maiMusic != null) {
-                    val result =
-                        CFQServer.apiMaimaiLeaderboard(token, maiMusic.musicId, type, difficulty)
-                    _uiState.update { currentValue ->
-                        currentValue.copy(
-                            doneLoadingLeaderboard = true,
-                            maimaiDiffLeaderboard = result
-                        )
-                    }
-                }
+    internal fun fetchStats(chart: SongChartKey) {
+        viewModelScope.launch {
+            musicStats.load(chart) {
+                fetchSongData(
+                    game = if (chart.mode == 0) "chunithm" else "maimai",
+                    endpoint = "stat",
+                    queries = mapOf(
+                        "musicId" to chart.statsMusicId.toString(),
+                        "levelIndex" to chart.difficulty.toString(),
+                        "type" to chart.type
+                    )
+                )
             }
         }
     }
 
-    fun fetchStats(mode: Int, index: Int, difficulty: Int) {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (mode == 0 && ChafenqiApplication.getRepository().chunithmMusicList.value.isNotEmpty()) {
-                val chuMusic = ChafenqiApplication.getRepository().chunithmMusicList.value.getOrNull(index)
-                if (chuMusic != null) {
-                    val result = CFQServer.apiMusicStat(
-                        CFQUser.getInstance().token,
-                        mode,
-                        chuMusic.musicId,
-                        difficulty
-                    )
-                    _uiState.update { currentValue ->
-                        currentValue.copy(
-                            doneLoadingStats = true,
-                            chunithmMusicStat = result
-                        )
-                    }
-                }
-            } else if (mode == 1 && ChafenqiApplication.getRepository().maimaiMusicList.value.isNotEmpty()) {
-                val maiMusic = ChafenqiApplication.getRepository().maimaiMusicList.value.getOrNull(index)
-                if (maiMusic != null) {
-                    val result = CFQServer.apiMusicStat(
-                        CFQUser.getInstance().token,
-                        mode,
-                        maiMusic.coverId,
-                        difficulty,
-                        maiMusic.type
-                    )
-                    _uiState.update { currentValue ->
-                        currentValue.copy(
-                            doneLoadingStats = true,
-                            maimaiMusicStat = result
-                        )
-                    }
-                }
-            }
+    private suspend inline fun <reified T> fetchSongData(
+        game: String,
+        endpoint: String,
+        queries: Map<String, String>
+    ): T = withContext(Dispatchers.IO) {
+        val response = CFQServer.fetchFromServer(
+            method = "GET",
+            path = "api/user/$game/$endpoint",
+            queries = queries,
+            token = token,
+            shouldHandleErrorCode = false
+        )
+        if (!response.status.isSuccess()) {
+            throw IOException("$game/$endpoint returned ${response.status.value}")
         }
+        Json.decodeFromString(response.bodyAsText())
     }
-
-
 }

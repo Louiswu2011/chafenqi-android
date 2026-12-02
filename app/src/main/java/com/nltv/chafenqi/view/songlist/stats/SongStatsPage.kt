@@ -71,6 +71,8 @@ import com.nltv.chafenqi.extension.RATE_STRINGS_CHUNITHM
 import com.nltv.chafenqi.extension.RATE_STRINGS_MAIMAI
 import com.nltv.chafenqi.extension.toChunithmCoverPath
 import com.nltv.chafenqi.extension.toMaimaiCoverPath
+import com.nltv.chafenqi.storage.songlist.chunithm.ChunithmMusicEntry
+import com.nltv.chafenqi.storage.songlist.maimai.MaimaiMusicEntry
 import com.nltv.chafenqi.view.songlist.ChunithmDifficultyInfo
 import com.nltv.chafenqi.view.songlist.MaimaiDifficultyInfo
 import com.nltv.chafenqi.view.songlist.chunithmDifficultyColors
@@ -121,9 +123,10 @@ fun SongStatsPage(mode: Int, index: Int, difficulty: Int, navController: NavCont
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChunithmStatView(musicIndex: Int, difficulty: Int, navController: NavController) {
-    val model =
-        viewModel<SongStatsPageViewModel>().also { it.loadSong(mode = 0, index = musicIndex) }
-    val state by model.statsState.collectAsStateWithLifecycle()
+    val model = viewModel<SongStatsPageViewModel>()
+    val songs by model.chunithmSongs.collectAsStateWithLifecycle()
+    val music = songs.getOrNull(musicIndex) ?: return
+    val chart = SongChartKey(0, music.musicId, difficulty)
 
     var selectedTabIndex by rememberSaveable {
         mutableIntStateOf(0)
@@ -152,7 +155,7 @@ fun ChunithmStatView(musicIndex: Int, difficulty: Int, navController: NavControl
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             AsyncImage(
-                model = state.chunithmMusicEntry.musicId.toChunithmCoverPath(),
+                model = music.musicId.toChunithmCoverPath(),
                 contentDescription = "歌曲封面",
                 modifier = Modifier
                     .size(128.dp)
@@ -169,14 +172,14 @@ fun ChunithmStatView(musicIndex: Int, difficulty: Int, navController: NavControl
                 horizontalAlignment = Alignment.Start
             ) {
                 Text(
-                    text = state.chunithmMusicEntry.title,
+                    text = music.title,
                     fontWeight = FontWeight.Bold,
                     fontSize = 26.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = state.chunithmMusicEntry.artist,
+                    text = music.artist,
                     fontSize = 18.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -208,11 +211,11 @@ fun ChunithmStatView(musicIndex: Int, difficulty: Int, navController: NavControl
         ) { index ->
             when (index) {
                 0 -> {
-                    ChunithmLeaderboardPage(index = musicIndex, difficulty = difficulty)
+                    ChunithmLeaderboardPage(chart)
                 }
 
                 1 -> {
-                    ChunithmMusicStatPage(index = musicIndex, difficulty = difficulty)
+                    ChunithmMusicStatPage(chart, music)
                 }
 
                 2 -> {
@@ -229,18 +232,19 @@ fun ChunithmStatView(musicIndex: Int, difficulty: Int, navController: NavControl
 }
 
 @Composable
-fun ChunithmMusicStatPage(index: Int, difficulty: Int) {
+private fun ChunithmMusicStatPage(chart: SongChartKey, music: ChunithmMusicEntry) {
     val model = viewModel<SongStatsPageViewModel>()
-    val state by model.statsState.collectAsStateWithLifecycle()
+    val results by model.stats.collectAsStateWithLifecycle()
+    val musicStat = results[chart]?.getOrElse { GameMusicStat() }
 
-    LaunchedEffect(Unit) {
-        model.fetchStats(mode = 0, index = index, difficulty = difficulty)
+    LaunchedEffect(chart) {
+        model.fetchStats(chart)
     }
 
-    AnimatedContent(targetState = state.doneLoadingStats, label = "loading stats") {
+    AnimatedContent(targetState = musicStat != null, label = "loading stats") {
         when (it) {
             true -> {
-                if (state.chunithmMusicStat.musicId == 0) {
+                if (musicStat == null || musicStat.musicId == 0) {
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.Center,
@@ -257,11 +261,11 @@ fun ChunithmMusicStatPage(index: Int, difficulty: Int) {
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         ChunithmMusicStatTab(
-                            musicStat = state.chunithmMusicStat,
+                            musicStat = musicStat,
                             info = ChunithmDifficultyInfo(
-                                title = state.chunithmMusicEntry.title,
-                                difficultyIndex = difficulty,
-                                musicEntry = state.chunithmMusicEntry
+                                title = music.title,
+                                difficultyIndex = chart.difficulty,
+                                musicEntry = music
                             )
                         )
                     }
@@ -413,9 +417,10 @@ fun ChunithmMusicStatTab(musicStat: GameMusicStat, info: ChunithmDifficultyInfo)
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MaimaiStatView(musicIndex: Int, difficulty: Int, navController: NavController) {
-    val model =
-        viewModel<SongStatsPageViewModel>().also { it.loadSong(mode = 1, index = musicIndex) }
-    val state by model.statsState.collectAsStateWithLifecycle()
+    val model = viewModel<SongStatsPageViewModel>()
+    val songs by model.maimaiSongs.collectAsStateWithLifecycle()
+    val music = songs.getOrNull(musicIndex) ?: return
+    val chart = SongChartKey(1, music.musicId, difficulty, music.type, music.coverId)
 
     var selectedTabIndex by rememberSaveable {
         mutableIntStateOf(0)
@@ -444,7 +449,7 @@ fun MaimaiStatView(musicIndex: Int, difficulty: Int, navController: NavControlle
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             AsyncImage(
-                model = state.maimaiMusicEntry.coverId.toMaimaiCoverPath(),
+                model = music.coverId.toMaimaiCoverPath(),
                 contentDescription = "歌曲封面",
                 modifier = Modifier
                     .size(128.dp)
@@ -461,14 +466,14 @@ fun MaimaiStatView(musicIndex: Int, difficulty: Int, navController: NavControlle
                 horizontalAlignment = Alignment.Start
             ) {
                 Text(
-                    text = state.maimaiMusicEntry.title,
+                    text = music.title,
                     fontWeight = FontWeight.Bold,
                     fontSize = 26.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = state.maimaiMusicEntry.basicInfo.artist,
+                    text = music.basicInfo.artist,
                     fontSize = 18.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -500,25 +505,11 @@ fun MaimaiStatView(musicIndex: Int, difficulty: Int, navController: NavControlle
         ) { index ->
             when (index) {
                 0 -> {
-                    MaimaiLeaderboardPage(
-                        index = musicIndex,
-                        difficulty = difficulty,
-                        type = state.maimaiMusicEntry.type
-                    )
+                    MaimaiLeaderboardPage(chart)
                 }
 
                 1 -> {
-                    MaimaiStatPage(
-                        index = musicIndex,
-                        difficulty = difficulty,
-                        type = state.maimaiMusicEntry.type,
-                        info = MaimaiDifficultyInfo(
-                            title = state.maimaiMusicEntry.title,
-                            difficultyIndex = difficulty,
-                            musicEntry = state.maimaiMusicEntry,
-                        ),
-                        musicStat = state.maimaiMusicStat
-                    )
+                    MaimaiStatPage(chart, music)
                 }
 
                 2 -> {
@@ -535,10 +526,20 @@ fun MaimaiStatView(musicIndex: Int, difficulty: Int, navController: NavControlle
 }
 
 @Composable
-fun MaimaiStatPage(index: Int, difficulty: Int, type: String, info: MaimaiDifficultyInfo?, musicStat: GameMusicStat) {
+private fun MaimaiStatPage(chart: SongChartKey, music: MaimaiMusicEntry) {
     val model = viewModel<SongStatsPageViewModel>()
-    val state by model.statsState.collectAsStateWithLifecycle()
-    val chartEntry = state.maimaiMusicEntry.charts[difficulty]
+    val results by model.stats.collectAsStateWithLifecycle()
+    val chartEntry = music.charts.getOrNull(chart.difficulty) ?: return
+    val musicStat = results[chart]?.getOrNull() ?: GameMusicStat()
+    val info = MaimaiDifficultyInfo(
+        title = music.title,
+        difficultyIndex = chart.difficulty,
+        musicEntry = music
+    )
+
+    LaunchedEffect(chart) {
+        model.fetchStats(chart)
+    }
 
     var lastValue = -90f
 
@@ -554,10 +555,6 @@ fun MaimaiStatPage(index: Int, difficulty: Int, type: String, info: MaimaiDiffic
     val chartValues = splitValues
         .map { (it * 360f / musicStat.totalPlayed) }
 
-    LaunchedEffect(Unit) {
-        model.fetchStats(mode = 1, index = index, difficulty = difficulty)
-    }
-
     LazyColumn(
         modifier = Modifier
             .padding(10.dp)
@@ -571,8 +568,8 @@ fun MaimaiStatPage(index: Int, difficulty: Int, type: String, info: MaimaiDiffic
                     .padding(bottom = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(text = "定数：${info?.constant}")
-                Text(text = "谱师：${info?.charter}")
+                Text(text = "定数：${info.constant}")
+                Text(text = "谱师：${info.charter}")
             }
         }
 

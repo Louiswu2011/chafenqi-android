@@ -2,6 +2,8 @@ package com.nltv.chafenqi.storage.user
 
 import android.util.Log
 import com.nltv.chafenqi.networking.CFQServer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 class CFQUserOptions() {
     companion object {
@@ -14,8 +16,17 @@ class CFQUserOptions() {
     var forwardToFish: Boolean = false
     var forwardToLxns: Boolean = false
     var rateLimiting: Boolean = false
-    var maimaiFavList: String = ""
-    var chunithmFavList: String = ""
+    private val _maimaiFavorites = MutableStateFlow(FavoriteSongIds(""))
+    private val _chunithmFavorites = MutableStateFlow(FavoriteSongIds(""))
+    internal val maimaiFavorites = _maimaiFavorites.asStateFlow()
+    internal val chunithmFavorites = _chunithmFavorites.asStateFlow()
+
+    var maimaiFavList: String
+        get() = _maimaiFavorites.value.raw
+        set(value) { _maimaiFavorites.value = FavoriteSongIds(value) }
+    var chunithmFavList: String
+        get() = _chunithmFavorites.value.raw
+        set(value) { _chunithmFavorites.value = FavoriteSongIds(value) }
 
     suspend fun sync(authToken: String) {
         this.authToken = authToken
@@ -67,5 +78,13 @@ class CFQUserOptions() {
             Log.i(tag, "User Fav list failed to fetch.")
             ""
         }.also { Log.i(tag, "Fetched user $gameType Fav list: $it") }
+    }
+}
+
+internal data class FavoriteSongIds(val raw: String) {
+    val ids: Set<Int> by lazy {
+        raw.splitToSequence(',').mapNotNull { token ->
+            token.toIntOrNull()?.takeIf { it.toString() == token }
+        }.toSet()
     }
 }

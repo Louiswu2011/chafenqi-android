@@ -1,6 +1,5 @@
 package com.nltv.chafenqi.view.songlist
 
-import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
@@ -49,6 +48,7 @@ import androidx.compose.material3.SearchBarDefaults
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +86,9 @@ import kotlinx.coroutines.launch
 @Composable
 fun SongListPage(navController: NavController) {
     val model: SongListPageViewModel = viewModel()
+    LaunchedEffect(model.user.mode) {
+        model.update()
+    }
 
     val coroutineScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -181,7 +184,7 @@ fun SongListPage(navController: NavController) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SongListSearchBar(navController: NavController, model: SongListPageViewModel) {
-    val scope = rememberCoroutineScope()
+    val searchQuery by model.searchQuery.collectAsStateWithLifecycle()
     val maiResultListState = rememberLazyListState()
     val chuResultListState = rememberLazyListState()
 
@@ -189,9 +192,7 @@ fun SongListSearchBar(navController: NavController, model: SongListPageViewModel
         mutableStateOf("")
     }
 
-    queryText.useDebounce(onChange = {
-        scope.launch { model.onSearchQueryChange(it) }
-    }, delayMillis = 500L)
+    queryText.useDebounce(onChange = model::onSearchQueryChange, delayMillis = 500L)
 
     val searchBarHorizontalPadding by animateDpAsState(
         targetValue = if (model.isSearchBarActive) 0.dp else 10.dp,
@@ -209,7 +210,7 @@ fun SongListSearchBar(navController: NavController, model: SongListPageViewModel
             SearchBarDefaults.InputField(
                 query = queryText,
                 onQueryChange = { newQuery -> queryText = newQuery },
-                onSearch = { scope.launch { model.onSearchQueryChange(queryText) } },
+                onSearch = { model.onSearchQueryChange(queryText) },
                 expanded = model.isSearchBarActive,
                 onExpandedChange = onActiveChange,
                 placeholder = { Text(text = "输入曲名或作曲家") },
@@ -222,7 +223,7 @@ fun SongListSearchBar(navController: NavController, model: SongListPageViewModel
                 trailingIcon = {
                     if (model.isSearchBarActive) {
                         IconButton(onClick = {
-                            if (model.searchQuery.isNotEmpty()) {
+                            if (searchQuery.isNotEmpty()) {
                                 model.onSearchQueryChange("")
                             } else {
                                 model.isSearchBarActive = false
@@ -270,7 +271,7 @@ fun SongListSearchBar(navController: NavController, model: SongListPageViewModel
                             }
                         }
 
-                        model.searchQuery.isNotEmpty() -> {
+                        searchQuery.isNotEmpty() -> {
                             SongListSearchEmptyState()
                         }
                     }
@@ -300,7 +301,7 @@ fun SongListSearchBar(navController: NavController, model: SongListPageViewModel
                             }
                         }
 
-                        model.searchQuery.isNotEmpty() -> {
+                        searchQuery.isNotEmpty() -> {
                             SongListSearchEmptyState()
                         }
                     }
@@ -506,13 +507,13 @@ fun MaimaiMusicListEntry(music: MaimaiMusicEntry, index: Int, navController: Nav
             pressedElevation = 2.dp
         ),
         onClick = {
-            if (index == -1 || model.filterEnabled) {
-                Log.i("SongList", "filter enabled: ${model.filterEnabled}")
-                val listIndex = model.origMaiMusicList.indexOf(music)
-                navController.navigate(HomeNavItem.SongList.route + "/maimai/$listIndex")
-                return@ElevatedCard
+            val songs = model.origMaiMusicList
+            val listIndex = if (songs.getOrNull(index) == music) index else songs.indexOfFirst {
+                it.musicId == music.musicId && it.type == music.type
             }
-            navController.navigate(HomeNavItem.SongList.route + "/maimai/$index")
+            if (listIndex >= 0) {
+                navController.navigate(HomeNavItem.SongList.route + "/maimai/$listIndex")
+            }
         }
     ) {
         Row(
@@ -568,12 +569,13 @@ fun ChunithmMusicListEntry(music: ChunithmMusicEntry, index: Int, navController:
             pressedElevation = 2.dp
         ),
         onClick = {
-            if (index == -1 || model.filterEnabled) {
-                val listIndex = model.origChuMusicList.indexOf(music)
-                navController.navigate(HomeNavItem.SongList.route + "/chunithm/$listIndex")
-                return@ElevatedCard
+            val songs = model.origChuMusicList
+            val listIndex = if (songs.getOrNull(index) == music) index else songs.indexOfFirst {
+                it.musicId == music.musicId
             }
-            navController.navigate(HomeNavItem.SongList.route + "/chunithm/$index")
+            if (listIndex >= 0) {
+                navController.navigate(HomeNavItem.SongList.route + "/chunithm/$listIndex")
+            }
         }
     ) {
         Row(

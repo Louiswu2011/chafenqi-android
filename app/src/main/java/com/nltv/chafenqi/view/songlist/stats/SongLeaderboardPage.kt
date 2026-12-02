@@ -42,20 +42,21 @@ import com.nltv.chafenqi.view.module.RatingBadge
 import java.util.Locale
 
 @Composable
-fun ChunithmLeaderboardPage(index: Int, difficulty: Int) {
+internal fun ChunithmLeaderboardPage(chart: SongChartKey) {
     val model = viewModel<SongStatsPageViewModel>()
-    val state by model.statsState.collectAsStateWithLifecycle()
+    val results by model.chunithmLeaderboards.collectAsStateWithLifecycle()
+    val leaderboard = results[chart]?.getOrElse { emptyList() }
 
-    LaunchedEffect(Unit) {
-        model.fetchLeaderboard(mode = 0, index = index, difficulty = difficulty)
+    LaunchedEffect(chart) {
+        model.fetchLeaderboard(chart)
     }
 
-    AnimatedContent(targetState = state.doneLoadingLeaderboard, label = "Load Animation") {
+    AnimatedContent(targetState = leaderboard != null, label = "Load Animation") {
         when (it) {
             true -> {
-                if (state.chunithmDiffLeaderboard.isNotEmpty()) {
+                if (leaderboard != null && leaderboard.isNotEmpty()) {
                     ChunithmLeaderboardColumn(
-                        leaderboard = state.chunithmDiffLeaderboard
+                        leaderboard = leaderboard
                     )
                 } else {
                     Column(
@@ -184,20 +185,21 @@ fun ChunithmLeaderboardRow(
 }
 
 @Composable
-fun MaimaiLeaderboardPage(index: Int, difficulty: Int, type: String) {
+internal fun MaimaiLeaderboardPage(chart: SongChartKey) {
     val model = viewModel<SongStatsPageViewModel>()
-    val state by model.statsState.collectAsStateWithLifecycle()
+    val results by model.maimaiLeaderboards.collectAsStateWithLifecycle()
+    val leaderboard = results[chart]?.getOrElse { emptyList() }
 
-    LaunchedEffect(Unit) {
-        model.fetchLeaderboard(mode = 1, index = index, difficulty = difficulty, type = type)
+    LaunchedEffect(chart) {
+        model.fetchLeaderboard(chart)
     }
 
-    AnimatedContent(targetState = state.doneLoadingLeaderboard, label = "Load Animation") {
+    AnimatedContent(targetState = leaderboard != null, label = "Load Animation") {
         when (it) {
             true -> {
-                if (state.maimaiDiffLeaderboard.isNotEmpty()) {
+                if (leaderboard != null && leaderboard.isNotEmpty()) {
                     MaimaiLeaderboardColumn(
-                        leaderboard = state.maimaiDiffLeaderboard
+                        leaderboard = leaderboard
                     )
                 } else {
                     Column(
