@@ -15,6 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
@@ -246,13 +247,15 @@ fun HomePageLeaderboardBar(navController: NavController) {
         Text(
             text = "显示全部",
             fontSize = TextUnit(14f, TextUnitType.Sp),
-            modifier = Modifier.clickable {
-                if (model.user.isPremium) {
-                    navController.navigate(HomeNavItem.Home.route + "/leaderboard")
-                } else {
-                    navController.navigate(HomeNavItem.Home.route + "/settings/user/redeem")
-                }
-            },
+            modifier = Modifier
+                .testTag("home.leaderboard")
+                .clickable {
+                    if (model.user.isPremium) {
+                        navController.navigate(HomeNavItem.Home.route + "/leaderboard")
+                    } else {
+                        navController.navigate(HomeNavItem.Home.route + "/settings/user/redeem")
+                    }
+                },
             color = MaterialTheme.colorScheme.primary
         )
     }

@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -218,6 +219,7 @@ fun SettingsUserPage(navController: NavController) {
             )
             preference(
                 key = "logout",
+                modifier = Modifier.testTag("settings.logout"),
                 onClick = {
                     model.showLogoutAlert = true
                 },

@@ -42,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -107,19 +108,28 @@ fun HomePage(navController: NavController) {
                     titleContentColor = MaterialTheme.colorScheme.onSurface
                 ),
                 actions = {
-                    IconButton(onClick = { model.switchGame() }) {
+                    IconButton(
+                        onClick = { model.switchGame() },
+                        modifier = Modifier.testTag("home.switchGame")
+                    ) {
                         Icon(imageVector = Icons.Default.SwapHoriz, contentDescription = "切换游戏")
                     }
                     /*IconButton(onClick = { navController.navigate(HomeNavItem.Home.route + "/announcement") }) {
                         Icon(imageVector = Icons.Default.Notifications, contentDescription = "应用内通知")
                     }*/
-                    IconButton(onClick = { navController.navigate(HomeNavItem.Home.route + "/settings") }) {
+                    IconButton(
+                        onClick = { navController.navigate(HomeNavItem.Home.route + "/settings") },
+                        modifier = Modifier.testTag("home.settings")
+                    ) {
                         Icon(imageVector = Icons.Default.Settings, contentDescription = "设置")
                     }
                 },
                 navigationIcon = {
                     if (settings.get<Boolean>("homeShowRefreshButton") ?: false) {
-                        IconButton(onClick = { model.refreshUserData(userState, context) }) {
+                        IconButton(
+                            onClick = { model.refreshUserData(userState, context) },
+                            modifier = Modifier.testTag("home.refresh")
+                        ) {
                             Icon(imageVector = Icons.Default.Refresh, contentDescription = "刷新")
                         }
                     }

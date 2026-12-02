@@ -18,6 +18,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.nltv.chafenqi.ChafenqiApplication
@@ -79,6 +80,7 @@ fun SettingsAdvancedPage(navController: NavController) {
 
             preference(
                 key = "refreshSongList",
+                modifier = Modifier.testTag("settings.reloadSongs"),
                 title = { Text(text = "刷新歌曲列表") },
                 onClick = {
                     model.showReloadListAlert = true
@@ -87,6 +89,7 @@ fun SettingsAdvancedPage(navController: NavController) {
 
             preference(
                 key = "clearCache",
+                modifier = Modifier.testTag("settings.clearCache"),
                 title = { Text(text = "清除缓存") },
                 summary = {
                     val sizeString = model.diskCacheSize

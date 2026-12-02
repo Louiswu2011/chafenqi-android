@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -230,12 +231,14 @@ fun LoginField(snackbarHostState: SnackbarHostState) {
         OutlinedTextField(
             value = username,
             onValueChange = { username = it },
+            modifier = Modifier.testTag("login.username"),
             label = { Text(text = "用户名") },
             keyboardOptions = usernameTextFieldKeyboardOptions
         )
         OutlinedTextField(
             value = password,
             onValueChange = { password = it },
+            modifier = Modifier.testTag("login.password"),
             label = { Text(text = "密码") },
             keyboardOptions = passwordTextFieldKeyboardOptions,
             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -283,7 +286,9 @@ fun LoginField(snackbarHostState: SnackbarHostState) {
                     }
                 }
             },
-            modifier = Modifier.padding(top = 30.dp)
+            modifier = Modifier
+                .testTag(if (registerMode) "register.submit" else "login.submit")
+                .padding(top = 30.dp)
         ) {
             Text(text = if (registerMode) "注册" else "登录")
         }
