@@ -12,7 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -229,7 +229,12 @@ fun HomeRatingMaimaiEntry(entry: UserMaimaiBestScoreEntry, index: Int, navContro
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row {
-                    Text(text = "#${index + 1}", Modifier.width(40.dp))
+                    Text(
+                        text = "#${index + 1}",
+                        modifier = Modifier.widthIn(min = 40.dp),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     Text(
                         text = "${
                             String.format(
@@ -387,7 +392,12 @@ fun HomeRatingChunithmEntry(entry: UserChunithmRatingListEntry, index: Int, navC
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row {
-                    Text(text = "#${index + 1}", Modifier.width(40.dp))
+                    Text(
+                        text = "#${index + 1}",
+                        modifier = Modifier.widthIn(min = 40.dp),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                     Text(
                         text = "${
                             String.format(

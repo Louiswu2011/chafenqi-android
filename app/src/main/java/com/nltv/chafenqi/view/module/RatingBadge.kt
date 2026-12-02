@@ -4,12 +4,14 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -40,14 +42,16 @@ val DEFAULT_BADGE_BACKGROUND_COLOR = Color.Gray
 
 @Composable
 fun RatingBadge(rate: String, modifier: Modifier = Modifier) {
-    Row(
-        horizontalArrangement = Arrangement.Center
+    val shape = RoundedCornerShape(5.dp)
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = rate,
             modifier = Modifier
-                .width(52.dp)
-                .clip(RoundedCornerShape(5.dp))
+                .widthIn(min = 52.dp)
+                .clip(shape)
                 .background(
                     when (rate) {
                         "SSS+", "SSS", "SS+", "SS", "S+", "S" -> HIGH_BADGE_BACKGROUND_COLOR
@@ -58,11 +62,12 @@ fun RatingBadge(rate: String, modifier: Modifier = Modifier) {
                 .conditional(rate == "SSS+") {
                     Modifier.border(
                         border = BorderStroke(2.dp, RAINBOW_BRUSH),
-                        shape = RoundedCornerShape(5.dp)
+                        shape = shape
                     )
                 }
-                .padding(horizontal = 5.dp, vertical = 2.dp)
-                .then(modifier),
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            maxLines = 1,
+            softWrap = false,
             fontWeight = FontWeight.Bold,
             fontSize = 14.sp,
             color = when (rate) {
@@ -77,5 +82,27 @@ fun RatingBadge(rate: String, modifier: Modifier = Modifier) {
 @Preview(showBackground = true)
 @Composable
 fun RatingBadgePreview() {
-    RatingBadge("SSS+")
+    Row(
+        modifier = Modifier.padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        RatingBadge("SSS+")
+        RatingBadge("SSS")
+        RatingBadge("AAA")
+        RatingBadge("D")
+    }
+}
+
+@Preview(showBackground = true, fontScale = 1.3f)
+@Composable
+fun RatingBadgeLargeFontPreview() {
+    Row(
+        modifier = Modifier.padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        RatingBadge("SSS+")
+        RatingBadge("SSS")
+        RatingBadge("AAA")
+        RatingBadge("D")
+    }
 }
