@@ -43,7 +43,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -61,6 +60,7 @@ import com.nltv.chafenqi.extension.sha256
 import com.nltv.chafenqi.networking.CFQServer
 import com.nltv.chafenqi.networking.UsernameOccupiedException
 import com.nltv.chafenqi.storage.SettingsStore
+import com.nltv.chafenqi.ui.debugTestTag
 import kotlinx.coroutines.launch
 import me.zhanghai.compose.preference.LocalPreferenceFlow
 
@@ -231,14 +231,14 @@ fun LoginField(snackbarHostState: SnackbarHostState) {
         OutlinedTextField(
             value = username,
             onValueChange = { username = it },
-            modifier = Modifier.testTag("login.username"),
+            modifier = Modifier.debugTestTag { "login.username" },
             label = { Text(text = "用户名") },
             keyboardOptions = usernameTextFieldKeyboardOptions
         )
         OutlinedTextField(
             value = password,
             onValueChange = { password = it },
-            modifier = Modifier.testTag("login.password"),
+            modifier = Modifier.debugTestTag { "login.password" },
             label = { Text(text = "密码") },
             keyboardOptions = passwordTextFieldKeyboardOptions,
             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -287,7 +287,7 @@ fun LoginField(snackbarHostState: SnackbarHostState) {
                 }
             },
             modifier = Modifier
-                .testTag(if (registerMode) "register.submit" else "login.submit")
+                .debugTestTag { if (registerMode) "register.submit" else "login.submit" }
                 .padding(top = 30.dp)
         ) {
             Text(text = if (registerMode) "注册" else "登录")

@@ -42,7 +42,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -52,6 +51,7 @@ import com.google.firebase.Firebase
 import com.nltv.chafenqi.LocalUserState
 import com.nltv.chafenqi.SCREEN_PADDING
 import com.nltv.chafenqi.storage.SettingsStore
+import com.nltv.chafenqi.ui.debugTestTag
 import com.nltv.chafenqi.view.module.AppUpdaterDialog
 import com.nltv.chafenqi.view.module.AppUpdaterViewModel
 import me.zhanghai.compose.preference.LocalPreferenceFlow
@@ -110,7 +110,7 @@ fun HomePage(navController: NavController) {
                 actions = {
                     IconButton(
                         onClick = { model.switchGame() },
-                        modifier = Modifier.testTag("home.switchGame")
+                        modifier = Modifier.debugTestTag { "home.switchGame" }
                     ) {
                         Icon(imageVector = Icons.Default.SwapHoriz, contentDescription = "切换游戏")
                     }
@@ -119,7 +119,7 @@ fun HomePage(navController: NavController) {
                     }*/
                     IconButton(
                         onClick = { navController.navigate(HomeNavItem.Home.route + "/settings") },
-                        modifier = Modifier.testTag("home.settings")
+                        modifier = Modifier.debugTestTag { "home.settings" }
                     ) {
                         Icon(imageVector = Icons.Default.Settings, contentDescription = "设置")
                     }
@@ -128,7 +128,7 @@ fun HomePage(navController: NavController) {
                     if (settings.get<Boolean>("homeShowRefreshButton") ?: false) {
                         IconButton(
                             onClick = { model.refreshUserData(userState, context) },
-                            modifier = Modifier.testTag("home.refresh")
+                            modifier = Modifier.debugTestTag { "home.refresh" }
                         ) {
                             Icon(imageVector = Icons.Default.Refresh, contentDescription = "刷新")
                         }

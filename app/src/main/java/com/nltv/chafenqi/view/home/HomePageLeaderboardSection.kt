@@ -15,7 +15,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
@@ -32,6 +31,7 @@ import com.nltv.chafenqi.data.rank.MaimaiFirstRank
 import com.nltv.chafenqi.data.rank.MaimaiRatingRank
 import com.nltv.chafenqi.data.rank.MaimaiTotalPlayedRank
 import com.nltv.chafenqi.data.rank.MaimaiTotalScoreRank
+import com.nltv.chafenqi.ui.debugTestTag
 import java.util.Locale
 
 @Composable
@@ -248,7 +248,7 @@ fun HomePageLeaderboardBar(navController: NavController) {
             text = "显示全部",
             fontSize = TextUnit(14f, TextUnitType.Sp),
             modifier = Modifier
-                .testTag("home.leaderboard")
+                .debugTestTag { "home.leaderboard" }
                 .clickable {
                     if (model.user.isPremium) {
                         navController.navigate(HomeNavItem.Home.route + "/leaderboard")

@@ -25,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -44,6 +43,7 @@ import com.maxkeppeler.sheets.input.models.ValidationResult
 import com.nltv.chafenqi.LocalUserState
 import com.nltv.chafenqi.networking.CFQServer
 import com.nltv.chafenqi.networking.FishServer
+import com.nltv.chafenqi.ui.debugTestTag
 import com.nltv.chafenqi.view.home.HomeNavItem
 import com.nltv.chafenqi.view.settings.LogoutAlertDialog
 import com.nltv.chafenqi.view.settings.SettingsPageViewModel
@@ -219,7 +219,7 @@ fun SettingsUserPage(navController: NavController) {
             )
             preference(
                 key = "logout",
-                modifier = Modifier.testTag("settings.logout"),
+                modifier = Modifier.debugTestTag { "settings.logout" },
                 onClick = {
                     model.showLogoutAlert = true
                 },

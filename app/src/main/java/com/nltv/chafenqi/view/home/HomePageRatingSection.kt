@@ -32,7 +32,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -54,6 +53,7 @@ import com.nltv.chafenqi.extension.rating
 import com.nltv.chafenqi.extension.toChunithmCoverPath
 import com.nltv.chafenqi.extension.toMaimaiCoverPath
 import com.nltv.chafenqi.extension.toRateString
+import com.nltv.chafenqi.ui.debugTestTag
 import com.nltv.chafenqi.util.getChunithmCardGradientStop
 import com.nltv.chafenqi.util.getGradientStop
 import com.nltv.chafenqi.util.getMaimaiCardGradientStop
@@ -99,7 +99,7 @@ fun HomePageRatingBar(navController: NavController) {
             text = "显示全部",
             fontSize = TextUnit(14f, TextUnitType.Sp),
             modifier = Modifier
-                .testTag("home.rating")
+                .debugTestTag { "home.rating" }
                 .clickable(enabled = uiState.canNavigateToRatingList) {
                     navController.navigate(HomeNavItem.Home.route + "/rating")
                 },
