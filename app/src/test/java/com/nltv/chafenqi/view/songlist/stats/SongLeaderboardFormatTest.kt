@@ -1,25 +1,19 @@
 package com.nltv.chafenqi.view.songlist.stats
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Test
 
 class SongLeaderboardFormatTest {
     @Test
-    fun chunithmLeaderboardRateMapsValidRangeAndGuardsOutOfBounds() {
-        assertNull(chunithmLeaderboardRate(-1))
-        assertNull(chunithmLeaderboardRate(0))
-        assertNull(chunithmLeaderboardRate(7))
-        assertNull(chunithmLeaderboardRate(8))
-
-        assertEquals("S+", chunithmLeaderboardRate(9))
-        assertEquals("SS", chunithmLeaderboardRate(10))
-        assertEquals("SS+", chunithmLeaderboardRate(11))
-        assertEquals("SSS", chunithmLeaderboardRate(12))
-        assertEquals("SSS+", chunithmLeaderboardRate(13))
-
-        assertNull(chunithmLeaderboardRate(14))
-        assertNull(chunithmLeaderboardRate(99))
+    fun chunithmLeaderboardRateDerivesGradeFromScore() {
+        assertEquals("D", chunithmLeaderboardRate(499999))
+        assertEquals("AAA", chunithmLeaderboardRate(950000))
+        assertEquals("S", chunithmLeaderboardRate(975000))
+        assertEquals("S+", chunithmLeaderboardRate(990000))
+        assertEquals("SS", chunithmLeaderboardRate(1000000))
+        assertEquals("SS+", chunithmLeaderboardRate(1005000))
+        assertEquals("SSS", chunithmLeaderboardRate(1008768))
+        assertEquals("SSS+", chunithmLeaderboardRate(1009000))
     }
 
     @Test

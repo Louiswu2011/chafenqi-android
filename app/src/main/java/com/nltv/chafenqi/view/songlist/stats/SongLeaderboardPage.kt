@@ -37,7 +37,7 @@ import com.nltv.chafenqi.data.leaderboard.ChunithmDiffLeaderboard
 import com.nltv.chafenqi.data.leaderboard.ChunithmDiffLeaderboardItem
 import com.nltv.chafenqi.data.leaderboard.MaimaiDiffLeaderboard
 import com.nltv.chafenqi.data.leaderboard.MaimaiDiffLeaderboardItem
-import com.nltv.chafenqi.extension.RATE_STRINGS_CHUNITHM
+import com.nltv.chafenqi.extension.toRateString
 import com.nltv.chafenqi.storage.user.CFQUser
 import com.nltv.chafenqi.view.module.RatingBadge
 import org.koin.core.context.GlobalContext
@@ -47,8 +47,8 @@ private val RANK_GOLD_COLOR = Color(0xFFC98A00)
 private val RANK_SILVER_COLOR = Color(0xFF757E8A)
 private val RANK_BRONZE_COLOR = Color(0xFFB86B2B)
 
-internal fun chunithmLeaderboardRate(rankIndex: Int): String? {
-    return if (rankIndex in 9..13) RATE_STRINGS_CHUNITHM[13 - rankIndex] else null
+internal fun chunithmLeaderboardRate(score: Int): String {
+    return score.toRateString()
 }
 
 internal fun maimaiLeaderboardRate(rawRate: String): String {
@@ -157,7 +157,7 @@ private fun ChunithmLeaderboardRow(
         index = index,
         displayName = leaderboardDisplayName(item.nickname, item.username),
         scoreText = item.score.toString(),
-        rate = chunithmLeaderboardRate(item.rankIndex),
+        rate = chunithmLeaderboardRate(item.score),
         isCurrentUser = currentUsername.isNotEmpty() && item.username == currentUsername,
         disableHighlight = disableHighlight
     )
