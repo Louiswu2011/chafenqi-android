@@ -18,17 +18,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
-data class CommentPageUiState(
+internal data class CommentPageUiState(
+    val request: CommentRequest? = null,
     val loading: Boolean = false,
-    val comments: List<Comment> = listOf()
+    val comments: List<Comment> = emptyList()
 )
 
-private data class CommentRequest(
+internal data class CommentRequest(
     val game: String,
     val musicId: Int,
     val token: String,
     val userId: Long
-)
+) {
+    override fun toString(): String = "CommentRequest(game=$game, musicId=$musicId)"
+}
 
 class CommentPageViewModel private constructor(
     val user: CFQUser,
@@ -56,9 +59,10 @@ class CommentPageViewModel private constructor(
     }
 
     private val _uiState = MutableStateFlow(CommentPageUiState())
-    val uiState = _uiState.asStateFlow()
+    internal val uiState = _uiState.asStateFlow()
 
-    private var activeRequest: CommentRequest? = null
+    private val activeRequest: CommentRequest?
+        get() = _uiState.value.request
     private val reads = mutableMapOf<CommentRequest, Job>()
 
     var replyComment: Comment? = null
@@ -68,8 +72,7 @@ class CommentPageViewModel private constructor(
     fun update(gameType: Int, index: Int) {
         val request = requestFor(gameType, index)
         if (request != activeRequest) {
-            activeRequest = request
-            _uiState.value = CommentPageUiState(loading = request != null)
+            _uiState.value = CommentPageUiState(request = request, loading = request != null)
             showCommentSheet = false
             replyComment = null
         }
@@ -116,8 +119,10 @@ class CommentPageViewModel private constructor(
                 if (reads[request] === coroutineContext.job) {
                     reads.remove(request)
                     if (isCurrent(request)) {
-                        _uiState.value = CommentPageUiState(
-                            comments = comments ?: _uiState.value.comments
+                        val state = _uiState.value
+                        _uiState.value = state.copy(
+                            loading = false,
+                            comments = comments ?: state.comments
                         )
                     }
                 }
@@ -127,8 +132,8 @@ class CommentPageViewModel private constructor(
         job.start()
     }
 
-    internal fun isShowing(gameType: Int, index: Int): Boolean =
-        activeRequest != null && activeRequest == requestFor(gameType, index)
+    internal fun isShowing(state: CommentPageUiState, gameType: Int, index: Int): Boolean =
+        state.request != null && state.request == requestFor(gameType, index)
 
     private fun requestFor(gameType: Int, index: Int): CommentRequest? {
         val game = when (gameType) {

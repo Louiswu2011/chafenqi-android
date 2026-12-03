@@ -66,8 +66,8 @@ fun CommentPage(
 ) {
     val model: CommentPageViewModel = viewModel()
     val loggedIn = LocalUserState.current.isLoggedIn
-    val loadedState by model.uiState.collectAsStateWithLifecycle()
-    val isShowing = loggedIn && model.isShowing(mode, index)
+    val loadedState = model.uiState.collectAsStateWithLifecycle().value
+    val isShowing = loggedIn && model.isShowing(loadedState, mode, index)
     val state = if (isShowing) loadedState else CommentPageUiState()
     val lazyListState = rememberLazyListState()
     val snackbarHostState = remember {
@@ -169,7 +169,10 @@ fun CommentPage(
                                     count = state.comments.size,
                                     key = { index -> state.comments[index].id },
                                     itemContent = { index ->
-                                        CommentColumn(comment = state.comments[index])
+                                        CommentColumn(
+                                            comment = state.comments[index],
+                                            comments = state.comments
+                                        )
                                     }
                                 )
                             }
@@ -189,11 +192,10 @@ fun CommentPage(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun CommentColumn(comment: Comment) {
+private fun CommentColumn(comment: Comment, comments: List<Comment>) {
     val model: CommentPageViewModel = viewModel()
-    val state by model.uiState.collectAsStateWithLifecycle()
     val replyPrompt = if (comment.replyId != -1) {
-        val username = state.comments.find { it.id == comment.replyId }?.username ?: ""
+        val username = comments.find { it.id == comment.replyId }?.username ?: ""
         if (username.isEmpty()) "" else "回复${username}："
     } else ""
     var showMenu by remember {

@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
@@ -21,6 +23,45 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommentPageViewModelTest {
+    @Test
+    fun switchingSongsPublishesDistinctStatesWhileBothReadsArePending() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val first = CompletableDeferred<List<Comment>>()
+        val second = CompletableDeferred<List<Comment>>()
+        val model = createModel { _, _, musicId ->
+            if (musicId == 1) first.await() else second.await()
+        }
+        val states = mutableListOf<CommentPageUiState>()
+        val collector = backgroundScope.launch { model.uiState.toList(states) }
+        try {
+            runCurrent()
+            model.update(0, 1)
+            runCurrent()
+            model.update(0, 2)
+            runCurrent()
+
+            assertEquals(listOf(false, true, true), states.map { it.loading })
+            assertTrue(states.all { it.comments.isEmpty() })
+            assertFalse(model.isShowing(states[0], 0, 1))
+            assertTrue(model.isShowing(states[1], 0, 1))
+            assertFalse(model.isShowing(states[1], 0, 2))
+            assertTrue(model.isShowing(states[2], 0, 2))
+
+            first.complete(listOf(Comment(id = 1)))
+            runCurrent()
+            assertEquals(3, states.size)
+
+            second.complete(listOf(Comment(id = 2)))
+            runCurrent()
+            assertEquals(listOf(2), states.last().comments.map { it.id })
+            assertFalse(states.last().loading)
+        } finally {
+            collector.cancel()
+            model.viewModelScope.cancel()
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test
     fun concurrentReadsShareTheSameRequest() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
