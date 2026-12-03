@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import com.nltv.chafenqi.LocalUserState
 import com.nltv.chafenqi.data.Comment
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterialApi::class)
@@ -64,7 +65,10 @@ fun CommentPage(
     navController: NavController
 ) {
     val model: CommentPageViewModel = viewModel()
-    val state by model.uiState.collectAsStateWithLifecycle()
+    val loggedIn = LocalUserState.current.isLoggedIn
+    val loadedState by model.uiState.collectAsStateWithLifecycle()
+    val isShowing = loggedIn && model.isShowing(mode, index)
+    val state = if (isShowing) loadedState else CommentPageUiState()
     val lazyListState = rememberLazyListState()
     val snackbarHostState = remember {
         SnackbarHostState()
@@ -75,12 +79,12 @@ fun CommentPage(
     val pullRefreshState = rememberPullRefreshState(
         refreshing = state.loading,
         onRefresh = {
-            model.update(mode, index)
+            if (loggedIn) model.update(mode, index)
         }
     )
 
-    LaunchedEffect(Unit) {
-        model.update(mode, index)
+    LaunchedEffect(mode, index, loggedIn, model.user.token, model.user.userId) {
+        if (loggedIn) model.update(mode, index)
     }
 
     Scaffold(
@@ -101,7 +105,10 @@ fun CommentPage(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { model.showCommentSheet = true }) {
+                    IconButton(
+                        onClick = { model.showCommentSheet = true },
+                        enabled = isShowing
+                    ) {
                         Icon(imageVector = Icons.Default.Add, contentDescription = "Post Comment")
                     }
                 }
@@ -115,7 +122,7 @@ fun CommentPage(
         Box (
             modifier = Modifier.pullRefresh(pullRefreshState)
         ) {
-            if (model.showCommentSheet) {
+            if (isShowing && model.showCommentSheet) {
                 ModalBottomSheet(
                     onDismissRequest = {
                         model.showCommentSheet = false

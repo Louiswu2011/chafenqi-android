@@ -18,6 +18,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
@@ -51,7 +52,7 @@ import com.nltv.chafenqi.storage.user.CFQUser
 @Composable
 fun HomeLeaderboardPage(navController: NavController) {
     val model = viewModel<HomeLeaderboardPageViewModel>()
-    val leaderboardData by model.uiState.collectAsStateWithLifecycle()
+    val leaderboards by model.uiState.collectAsStateWithLifecycle()
     val statsTabs = model.statsTabs
     val pageSize = model.statsTabs.size
 
@@ -122,27 +123,34 @@ fun HomeLeaderboardPage(navController: NavController) {
                     .weight(1f)
                     .fillMaxWidth()
             ) { index ->
-                val data = listOf(
-                    leaderboardData.ratingLeaderboard,
-                    leaderboardData.totalScoreLeaderboard,
-                    leaderboardData.totalPlayedLeaderboard,
-                    leaderboardData.firstLeaderboard
-                )
-                if (data[index].isNotEmpty()) {
-                    HomeLeaderboardColumn(
-                        size = data[index].size,
-                        rows = data[index]
-                    )
-                } else {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CircularProgressIndicator()
-                    }
+                val kind = TotalLeaderboardKind.entries[index]
+                HomeLeaderboardContent(leaderboards[kind], onRetry = { model.load(kind) })
+            }
+        }
+    }
+}
 
+@Composable
+private fun HomeLeaderboardContent(
+    result: Result<List<HomeLeaderboardRow>>?,
+    onRetry: () -> Unit
+) {
+    val rows = result?.getOrNull().orEmpty()
+    if (rows.isNotEmpty()) {
+        HomeLeaderboardColumn(size = rows.size, rows = rows)
+    } else {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            when {
+                result == null -> CircularProgressIndicator()
+                result.isFailure -> {
+                    Text("排行榜加载失败")
+                    Button(onClick = onRetry) { Text("重试") }
                 }
+                else -> Text("暂无排行")
             }
         }
     }

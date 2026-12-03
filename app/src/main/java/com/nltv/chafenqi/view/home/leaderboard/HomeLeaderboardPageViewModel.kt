@@ -1,5 +1,6 @@
 package com.nltv.chafenqi.view.home.leaderboard
 
+import androidx.annotation.MainThread
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.outlined.List
@@ -11,57 +12,24 @@ import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.nltv.chafenqi.data.leaderboard.ChunithmFirstLeaderboard
 import com.nltv.chafenqi.data.leaderboard.ChunithmFirstLeaderboardItem
-import com.nltv.chafenqi.data.leaderboard.ChunithmRatingLeaderboard
 import com.nltv.chafenqi.data.leaderboard.ChunithmRatingLeaderboardItem
-import com.nltv.chafenqi.data.leaderboard.ChunithmTotalPlayedLeaderboard
 import com.nltv.chafenqi.data.leaderboard.ChunithmTotalPlayedLeaderboardItem
-import com.nltv.chafenqi.data.leaderboard.ChunithmTotalScoreLeaderboard
 import com.nltv.chafenqi.data.leaderboard.ChunithmTotalScoreLeaderboardItem
-import com.nltv.chafenqi.data.leaderboard.MaimaiFirstLeaderboard
 import com.nltv.chafenqi.data.leaderboard.MaimaiFirstLeaderboardItem
-import com.nltv.chafenqi.data.leaderboard.MaimaiRatingLeaderboard
 import com.nltv.chafenqi.data.leaderboard.MaimaiRatingLeaderboardItem
-import com.nltv.chafenqi.data.leaderboard.MaimaiTotalPlayedLeaderboard
 import com.nltv.chafenqi.data.leaderboard.MaimaiTotalPlayedLeaderboardItem
-import com.nltv.chafenqi.data.leaderboard.MaimaiTotalScoreLeaderboard
 import com.nltv.chafenqi.data.leaderboard.MaimaiTotalScoreLeaderboardItem
-import com.nltv.chafenqi.networking.CFQServer
+import com.nltv.chafenqi.networking.fetchTotalLeaderboard
 import com.nltv.chafenqi.storage.user.CFQUser
 import com.nltv.chafenqi.view.songlist.stats.SongStatsTabItem
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Locale
-
-data class HomeLeaderboardPageUiState(
-    val doneLoadingMaimaiRatingLeaderboard: Boolean = false,
-    val doneLoadingMaimaiTotalScoreLeaderboard: Boolean = false,
-    val doneLoadingMaimaiTotalPlayedLeaderboard: Boolean = false,
-    val doneLoadingMaimaiFirstLeaderboard: Boolean = false,
-
-    val maimaiRatingLeaderboardRawData: MaimaiRatingLeaderboard = mutableListOf(),
-    val maimaiTotalScoreLeaderboardRawData: MaimaiTotalScoreLeaderboard = mutableListOf(),
-    val maimaiTotalPlayedLeaderboardRawData: MaimaiTotalPlayedLeaderboard = mutableListOf(),
-    val maimaiFirstLeaderboardRawData: MaimaiFirstLeaderboard = mutableListOf(),
-
-    val doneLoadingChunithmRatingLeaderboard: Boolean = false,
-    val doneLoadingChunithmTotalScoreLeaderboard: Boolean = false,
-    val doneLoadingChunithmTotalPlayedLeaderboard: Boolean = false,
-    val doneLoadingChunithmFirstLeaderboard: Boolean = false,
-
-    val chuRatingLeaderboardRawData: ChunithmRatingLeaderboard = mutableListOf(),
-    val chuTotalScoreLeaderboardRawData: ChunithmTotalScoreLeaderboard = mutableListOf(),
-    val chuTotalPlayedLeaderboardRawData: ChunithmTotalPlayedLeaderboard = mutableListOf(),
-    val chuFirstLeaderboardRawData: ChunithmFirstLeaderboard = mutableListOf(),
-
-    val ratingLeaderboard: List<HomeLeaderboardRow> = emptyList(),
-    val totalScoreLeaderboard: List<HomeLeaderboardRow> = emptyList(),
-    val totalPlayedLeaderboard: List<HomeLeaderboardRow> = emptyList(),
-    val firstLeaderboard: List<HomeLeaderboardRow> = emptyList()
-)
 
 data class HomeLeaderboardRow(
     val index: Int,
@@ -72,12 +40,33 @@ data class HomeLeaderboardRow(
     val extraInfo: Any? = null
 )
 
-class HomeLeaderboardPageViewModel : ViewModel() {
-    private val _uiState = MutableStateFlow(HomeLeaderboardPageUiState())
-    val uiState = _uiState.asStateFlow()
+internal enum class TotalLeaderboardKind(val path: String) {
+    RATING("rating"),
+    TOTAL_SCORE("total-score"),
+    TOTAL_PLAYED("total-played"),
+    FIRST("first")
+}
 
-    val mode = CFQUser.getInstance().mode
-    val token = CFQUser.getInstance().token
+class HomeLeaderboardPageViewModel private constructor(
+    user: CFQUser,
+    private val fetchRows: suspend (String, Int, TotalLeaderboardKind) -> List<HomeLeaderboardRow>
+) : ViewModel() {
+    constructor() : this(CFQUser.getInstance(), ::fetchLeaderboardRows)
+
+    companion object {
+        internal fun createForTest(
+            user: CFQUser,
+            fetchRows: suspend (String, Int, TotalLeaderboardKind) -> List<HomeLeaderboardRow>
+        ) = HomeLeaderboardPageViewModel(user, fetchRows)
+    }
+
+    private val inFlight = mutableSetOf<TotalLeaderboardKind>()
+    private val _uiState =
+        MutableStateFlow<Map<TotalLeaderboardKind, Result<List<HomeLeaderboardRow>>>>(emptyMap())
+    internal val uiState = _uiState.asStateFlow()
+
+    val mode = user.mode
+    private val token = user.token
 
     val statsTabs = listOf(
         SongStatsTabItem(
@@ -102,233 +91,132 @@ class HomeLeaderboardPageViewModel : ViewModel() {
         )
     )
 
+    @MainThread
     fun update() {
-        when (mode) {
-            0 -> {
-                updateChunithm()
-            }
+        if (mode !in 0..1) return
+        TotalLeaderboardKind.entries.forEach(::load)
+    }
 
-            1 -> {
-                updateMaimai()
+    @MainThread
+    internal fun load(kind: TotalLeaderboardKind) {
+        viewModelScope.launch {
+            if (_uiState.value[kind]?.isSuccess == true || !inFlight.add(kind)) return@launch
+            try {
+                _uiState.update { it - kind }
+                val rows = fetchRows(token, mode, kind)
+                ensureActive()
+                _uiState.update { it + (kind to Result.success(rows)) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                _uiState.update { it + (kind to Result.failure(failure)) }
+            } finally {
+                inFlight.remove(kind)
             }
         }
     }
+}
 
-    private fun updateChunithm() {
-        viewModelScope.launch {
-            if (!_uiState.value.doneLoadingChunithmRatingLeaderboard) {
-                _uiState.update {
-                    it.copy(
-                        doneLoadingChunithmRatingLeaderboard = true,
-                        chuRatingLeaderboardRawData = CFQServer.apiTotalLeaderboard<ChunithmRatingLeaderboardItem>(
-                            authToken = token,
-                            gameType = 0
-                        )
-                    )
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    ratingLeaderboard = it.chuRatingLeaderboardRawData.mapIndexed { index, item ->
-                        HomeLeaderboardRow(
-                            index = index,
-                            uid = item.uid.toString(),
-                            username = item.username,
-                            nickname = item.nickname,
-                            info = String.format(Locale.ENGLISH, "%.2f", item.rating)
-                        )
-                    }
+private suspend fun fetchLeaderboardRows(
+    token: String,
+    mode: Int,
+    kind: TotalLeaderboardKind
+): List<HomeLeaderboardRow> = when (mode) {
+    0 -> when (kind) {
+        TotalLeaderboardKind.RATING -> fetchTotalLeaderboard<ChunithmRatingLeaderboardItem>(token, mode, kind.path)
+            .mapIndexed { index, item ->
+                HomeLeaderboardRow(
+                    index = index,
+                    uid = item.uid.toString(),
+                    username = item.username,
+                    nickname = item.nickname,
+                    info = String.format(Locale.ENGLISH, "%.2f", item.rating)
                 )
             }
-        }
-        viewModelScope.launch {
-            if (!_uiState.value.doneLoadingChunithmTotalScoreLeaderboard) {
-                _uiState.update {
-                    it.copy(
-                        doneLoadingChunithmTotalScoreLeaderboard = true,
-                        chuTotalScoreLeaderboardRawData = CFQServer.apiTotalLeaderboard<ChunithmTotalScoreLeaderboardItem>(
-                            authToken = token,
-                            gameType = 0
-                        )
-                    )
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    totalScoreLeaderboard = it.chuTotalScoreLeaderboardRawData.mapIndexed { index, item ->
-                        HomeLeaderboardRow(
-                            index = index,
-                            uid = item.uid.toString(),
-                            username = item.username,
-                            nickname = item.nickname,
-                            info = item.totalScore.toString()
-                        )
-                    }
+
+        TotalLeaderboardKind.TOTAL_SCORE -> fetchTotalLeaderboard<ChunithmTotalScoreLeaderboardItem>(token, mode, kind.path)
+            .mapIndexed { index, item ->
+                HomeLeaderboardRow(
+                    index = index,
+                    uid = item.uid.toString(),
+                    username = item.username,
+                    nickname = item.nickname,
+                    info = item.totalScore.toString()
                 )
             }
-        }
-        viewModelScope.launch {
-            if (!_uiState.value.doneLoadingChunithmTotalPlayedLeaderboard) {
-                _uiState.update {
-                    it.copy(
-                        doneLoadingChunithmTotalPlayedLeaderboard = true,
-                        chuTotalPlayedLeaderboardRawData = CFQServer.apiTotalLeaderboard<ChunithmTotalPlayedLeaderboardItem>(
-                            authToken = token,
-                            gameType = 0
-                        )
-                    )
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    totalPlayedLeaderboard = it.chuTotalPlayedLeaderboardRawData.mapIndexed { index, item ->
-                        HomeLeaderboardRow(
-                            index = index,
-                            uid = item.uid.toString(),
-                            username = item.username,
-                            nickname = item.nickname,
-                            info = item.totalPlayed.toString()
-                        )
-                    }
+
+        TotalLeaderboardKind.TOTAL_PLAYED -> fetchTotalLeaderboard<ChunithmTotalPlayedLeaderboardItem>(token, mode, kind.path)
+            .mapIndexed { index, item ->
+                HomeLeaderboardRow(
+                    index = index,
+                    uid = item.uid.toString(),
+                    username = item.username,
+                    nickname = item.nickname,
+                    info = item.totalPlayed.toString()
                 )
             }
-        }
-        viewModelScope.launch {
-            if (!_uiState.value.doneLoadingChunithmFirstLeaderboard) {
-                _uiState.update {
-                    it.copy(
-                        doneLoadingChunithmFirstLeaderboard = true,
-                        chuFirstLeaderboardRawData = CFQServer.apiTotalLeaderboard<ChunithmFirstLeaderboardItem>(
-                            authToken = token,
-                            gameType = 0
-                        )
-                    )
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    firstLeaderboard = it.chuFirstLeaderboardRawData.mapIndexed { index, item ->
-                        HomeLeaderboardRow(
-                            index = index,
-                            uid = item.uid.toString(),
-                            username = item.username,
-                            nickname = item.nickname,
-                            info = item.firstCount.toString(),
-                        )
-                    }
+
+        TotalLeaderboardKind.FIRST -> fetchTotalLeaderboard<ChunithmFirstLeaderboardItem>(token, mode, kind.path)
+            .mapIndexed { index, item ->
+                HomeLeaderboardRow(
+                    index = index,
+                    uid = item.uid.toString(),
+                    username = item.username,
+                    nickname = item.nickname,
+                    info = item.firstCount.toString(),
                 )
             }
-        }
     }
 
-    private fun updateMaimai() {
-        viewModelScope.launch {
-            if (!_uiState.value.doneLoadingMaimaiRatingLeaderboard) {
-                _uiState.update {
-                    it.copy(
-                        doneLoadingMaimaiRatingLeaderboard = true,
-                        maimaiRatingLeaderboardRawData = CFQServer.apiTotalLeaderboard<MaimaiRatingLeaderboardItem>(
-                            authToken = token,
-                            gameType = 1
-                        )
-                    )
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    ratingLeaderboard = it.maimaiRatingLeaderboardRawData.mapIndexed { index, item ->
-                        HomeLeaderboardRow(
-                            index = index,
-                            uid = item.uid.toString(),
-                            username = item.username,
-                            nickname = item.nickname,
-                            info = item.rating.toString()
-                        )
-                    }
+    1 -> when (kind) {
+        TotalLeaderboardKind.RATING -> fetchTotalLeaderboard<MaimaiRatingLeaderboardItem>(token, mode, kind.path)
+            .mapIndexed { index, item ->
+                HomeLeaderboardRow(
+                    index = index,
+                    uid = item.uid.toString(),
+                    username = item.username,
+                    nickname = item.nickname,
+                    info = item.rating.toString()
                 )
             }
-        }
-        viewModelScope.launch {
-            if (!_uiState.value.doneLoadingMaimaiTotalScoreLeaderboard) {
-                _uiState.update {
-                    it.copy(
-                        doneLoadingMaimaiTotalScoreLeaderboard = true,
-                        maimaiTotalScoreLeaderboardRawData = CFQServer.apiTotalLeaderboard<MaimaiTotalScoreLeaderboardItem>(
-                            authToken = token,
-                            gameType = 1
-                        )
-                    )
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    totalScoreLeaderboard = it.maimaiTotalScoreLeaderboardRawData.mapIndexed { index, item ->
-                        HomeLeaderboardRow(
-                            index = index,
-                            uid = item.uid.toString(),
-                            username = item.username,
-                            nickname = item.nickname,
-                            info = String.format(
-                                Locale.getDefault(),
-                                "%.4f",
-                                item.totalAchievements
-                            ) + "%"
-                        )
-                    }
+
+        TotalLeaderboardKind.TOTAL_SCORE -> fetchTotalLeaderboard<MaimaiTotalScoreLeaderboardItem>(token, mode, kind.path)
+            .mapIndexed { index, item ->
+                HomeLeaderboardRow(
+                    index = index,
+                    uid = item.uid.toString(),
+                    username = item.username,
+                    nickname = item.nickname,
+                    info = String.format(
+                        Locale.getDefault(),
+                        "%.4f",
+                        item.totalAchievements
+                    ) + "%"
                 )
             }
-        }
-        viewModelScope.launch {
-            if (!_uiState.value.doneLoadingMaimaiTotalPlayedLeaderboard) {
-                _uiState.update {
-                    it.copy(
-                        doneLoadingMaimaiTotalPlayedLeaderboard = true,
-                        maimaiTotalPlayedLeaderboardRawData = CFQServer.apiTotalLeaderboard<MaimaiTotalPlayedLeaderboardItem>(
-                            authToken = token,
-                            gameType = 1
-                        )
-                    )
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    totalPlayedLeaderboard = it.maimaiTotalPlayedLeaderboardRawData.mapIndexed { index, item ->
-                        HomeLeaderboardRow(
-                            index = index,
-                            uid = item.uid.toString(),
-                            username = item.username,
-                            nickname = item.nickname,
-                            info = item.totalPlayed.toString()
-                        )
-                    }
+
+        TotalLeaderboardKind.TOTAL_PLAYED -> fetchTotalLeaderboard<MaimaiTotalPlayedLeaderboardItem>(token, mode, kind.path)
+            .mapIndexed { index, item ->
+                HomeLeaderboardRow(
+                    index = index,
+                    uid = item.uid.toString(),
+                    username = item.username,
+                    nickname = item.nickname,
+                    info = item.totalPlayed.toString()
                 )
             }
-        }
-        viewModelScope.launch {
-            if (!_uiState.value.doneLoadingMaimaiFirstLeaderboard) {
-                _uiState.update {
-                    it.copy(
-                        doneLoadingMaimaiFirstLeaderboard = true,
-                        maimaiFirstLeaderboardRawData = CFQServer.apiTotalLeaderboard<MaimaiFirstLeaderboardItem>(
-                            authToken = token,
-                            gameType = 1
-                        )
-                    )
-                }
-            }
-            _uiState.update {
-                it.copy(
-                    firstLeaderboard = it.maimaiFirstLeaderboardRawData.mapIndexed { index, item ->
-                        HomeLeaderboardRow(
-                            index = index,
-                            uid = item.uid.toString(),
-                            username = item.username,
-                            nickname = item.nickname,
-                            info = item.firstCount.toString(),
-                        )
-                    }
+
+        TotalLeaderboardKind.FIRST -> fetchTotalLeaderboard<MaimaiFirstLeaderboardItem>(token, mode, kind.path)
+            .mapIndexed { index, item ->
+                HomeLeaderboardRow(
+                    index = index,
+                    uid = item.uid.toString(),
+                    username = item.username,
+                    nickname = item.nickname,
+                    info = item.firstCount.toString(),
                 )
             }
-        }
     }
+
+    else -> emptyList()
 }
