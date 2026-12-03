@@ -51,6 +51,7 @@ import com.google.firebase.Firebase
 import com.nltv.chafenqi.LocalUserState
 import com.nltv.chafenqi.SCREEN_PADDING
 import com.nltv.chafenqi.storage.SettingsStore
+import com.nltv.chafenqi.ui.debugTestTag
 import com.nltv.chafenqi.view.module.AppUpdaterDialog
 import com.nltv.chafenqi.view.module.AppUpdaterViewModel
 import me.zhanghai.compose.preference.LocalPreferenceFlow
@@ -107,19 +108,28 @@ fun HomePage(navController: NavController) {
                     titleContentColor = MaterialTheme.colorScheme.onSurface
                 ),
                 actions = {
-                    IconButton(onClick = { model.switchGame() }) {
+                    IconButton(
+                        onClick = { model.switchGame() },
+                        modifier = Modifier.debugTestTag { "home.switchGame" }
+                    ) {
                         Icon(imageVector = Icons.Default.SwapHoriz, contentDescription = "切换游戏")
                     }
                     /*IconButton(onClick = { navController.navigate(HomeNavItem.Home.route + "/announcement") }) {
                         Icon(imageVector = Icons.Default.Notifications, contentDescription = "应用内通知")
                     }*/
-                    IconButton(onClick = { navController.navigate(HomeNavItem.Home.route + "/settings") }) {
+                    IconButton(
+                        onClick = { navController.navigate(HomeNavItem.Home.route + "/settings") },
+                        modifier = Modifier.debugTestTag { "home.settings" }
+                    ) {
                         Icon(imageVector = Icons.Default.Settings, contentDescription = "设置")
                     }
                 },
                 navigationIcon = {
                     if (settings.get<Boolean>("homeShowRefreshButton") ?: false) {
-                        IconButton(onClick = { model.refreshUserData(userState, context) }) {
+                        IconButton(
+                            onClick = { model.refreshUserData(userState, context) },
+                            modifier = Modifier.debugTestTag { "home.refresh" }
+                        ) {
                             Icon(imageVector = Icons.Default.Refresh, contentDescription = "刷新")
                         }
                     }

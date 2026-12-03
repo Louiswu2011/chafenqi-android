@@ -24,6 +24,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavController
+import com.nltv.chafenqi.ui.debugTestTag
 import com.nltv.chafenqi.view.home.HomeNavItem
 import me.zhanghai.compose.preference.preference
 
@@ -62,6 +63,7 @@ fun SettingsPage(navController: NavController) {
         ) {
             preference(
                 key = "user_preferences",
+                modifier = Modifier.debugTestTag { "settings.user" },
                 onClick = { navController.navigate(HomeNavItem.Home.route + "/settings/user") },
                 title = { Text(text = "用户") },
                 summary = { Text(text = "绑定账号、兑换会员、登出") },
@@ -90,6 +92,7 @@ fun SettingsPage(navController: NavController) {
             )
             preference(
                 key = "advanced_preferences",
+                modifier = Modifier.debugTestTag { "settings.advanced" },
                 onClick = { navController.navigate(HomeNavItem.Home.route + "/settings/advanced") },
                 title = { Text(text = "高级") },
                 summary = { Text(text = "图片缓存、歌曲列表、Token") },

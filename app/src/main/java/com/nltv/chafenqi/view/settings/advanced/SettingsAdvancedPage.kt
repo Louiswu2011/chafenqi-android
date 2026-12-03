@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import com.nltv.chafenqi.ChafenqiApplication
+import com.nltv.chafenqi.ui.debugTestTag
 import com.nltv.chafenqi.view.settings.ClearCacheAlertDialog
 import com.nltv.chafenqi.view.settings.ReloadSongListAlertDialog
 import com.nltv.chafenqi.view.settings.ReloadSongListDialog
@@ -79,6 +80,7 @@ fun SettingsAdvancedPage(navController: NavController) {
 
             preference(
                 key = "refreshSongList",
+                modifier = Modifier.debugTestTag { "settings.reloadSongs" },
                 title = { Text(text = "刷新歌曲列表") },
                 onClick = {
                     model.showReloadListAlert = true
@@ -87,6 +89,7 @@ fun SettingsAdvancedPage(navController: NavController) {
 
             preference(
                 key = "clearCache",
+                modifier = Modifier.debugTestTag { "settings.clearCache" },
                 title = { Text(text = "清除缓存") },
                 summary = {
                     val sizeString = model.diskCacheSize

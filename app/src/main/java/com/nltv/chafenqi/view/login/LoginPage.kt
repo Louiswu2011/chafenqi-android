@@ -60,6 +60,7 @@ import com.nltv.chafenqi.extension.sha256
 import com.nltv.chafenqi.networking.CFQServer
 import com.nltv.chafenqi.networking.UsernameOccupiedException
 import com.nltv.chafenqi.storage.SettingsStore
+import com.nltv.chafenqi.ui.debugTestTag
 import kotlinx.coroutines.launch
 import me.zhanghai.compose.preference.LocalPreferenceFlow
 
@@ -230,12 +231,14 @@ fun LoginField(snackbarHostState: SnackbarHostState) {
         OutlinedTextField(
             value = username,
             onValueChange = { username = it },
+            modifier = Modifier.debugTestTag { "login.username" },
             label = { Text(text = "用户名") },
             keyboardOptions = usernameTextFieldKeyboardOptions
         )
         OutlinedTextField(
             value = password,
             onValueChange = { password = it },
+            modifier = Modifier.debugTestTag { "login.password" },
             label = { Text(text = "密码") },
             keyboardOptions = passwordTextFieldKeyboardOptions,
             visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
@@ -283,7 +286,9 @@ fun LoginField(snackbarHostState: SnackbarHostState) {
                     }
                 }
             },
-            modifier = Modifier.padding(top = 30.dp)
+            modifier = Modifier
+                .debugTestTag { if (registerMode) "register.submit" else "login.submit" }
+                .padding(top = 30.dp)
         ) {
             Text(text = if (registerMode) "注册" else "登录")
         }
