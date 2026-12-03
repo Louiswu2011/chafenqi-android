@@ -3,6 +3,7 @@ package com.nltv.chafenqi.view.home
 import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
+import androidx.annotation.MainThread
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -36,8 +37,11 @@ import com.nltv.chafenqi.ChafenqiApplication
 import com.nltv.chafenqi.storage.user.CFQUser
 import com.nltv.chafenqi.storage.user.ChunithmRecentLineup
 import com.nltv.chafenqi.storage.user.MaimaiRecentLineup
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -119,6 +123,7 @@ class HomePageViewModel : ViewModel() {
     private val chuIndicatorsCount = user.chunithm.aux.bestList.size + user.chunithm.aux.newList.size
 
     private var previousIndex = -1
+    private var refreshJob: Job? = null
 
     var showNewVersionDialog by mutableStateOf(false)
     var latestVersionCode = ""
@@ -322,18 +327,49 @@ class HomePageViewModel : ViewModel() {
         }
     }
 
+    @MainThread
     fun refreshUserData(userState: CFQUserStateViewModel, context: Context) {
-        userState.isRefreshing = true
-        viewModelScope.launch {
-            async {
-                userState.loadMaimaiData(context)
-                userState.loadChunithmData(context)
-            }.invokeOnCompletion {
-                userState.isRefreshing = false
+        refreshUserData(
+            setRefreshing = { userState.isRefreshing = it },
+            loadMaimai = { userState.loadMaimaiData(context) },
+            loadChunithm = { userState.loadChunithmData(context) },
+            onSuccess = {
                 update()
                 Log.i(tag, "Refresh completed.")
+            },
+            onFailure = { error -> Log.e(tag, "Failed to refresh user data.", error) }
+        )
+    }
+
+    @MainThread
+    internal fun refreshUserData(
+        setRefreshing: (Boolean) -> Unit,
+        loadMaimai: suspend () -> Unit,
+        loadChunithm: suspend () -> Unit,
+        onSuccess: () -> Unit,
+        onFailure: (Exception) -> Unit
+    ) {
+        if (refreshJob?.isCompleted == false) return
+
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                setRefreshing(true)
+                loadMaimai()
+                loadChunithm()
+                ensureActive()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                onFailure(error)
+                return@launch
+            } finally {
+                setRefreshing(false)
+                refreshJob = null
             }
+            onSuccess()
         }
+        refreshJob = job
+        job.start()
     }
 
     suspend fun saveCredentialsToCache(context: Context): Boolean {
