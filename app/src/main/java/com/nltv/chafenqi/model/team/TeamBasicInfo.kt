@@ -15,7 +15,7 @@ data class TeamBasicInfo(
     val id: Int,
     val displayName: String,
     val nameLastModifiedAt: Long,
-    val teamCode: String,
+    val teamCode: String = "",
     val leaderUserId: Long,
     val style: String,
     val remarks: String,

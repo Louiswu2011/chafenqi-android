@@ -22,14 +22,13 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.http.encodeURLPathPart
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.json.Json
 import java.util.concurrent.TimeUnit
 
 object CFQTeamServer {
-    val decoder = Json {
-        ignoreUnknownKeys = true
-    }
+    val decoder: Json = teamJsonDecoder
 
     val client =
         HttpClient(OkHttp) {
@@ -110,6 +109,20 @@ object CFQTeamServer {
         } catch (e: Exception) {
             Log.e("CFQTeamServer", "Failed to fetch all teams for game $game: ${e.localizedMessage}")
             return emptyList()
+        }
+    }
+
+    suspend fun searchTeamByCode(authToken: String, game: Int, teamCode: String): TeamSearchResult {
+        return try {
+            val response = fetchFromServer(
+                method = HttpMethod.Get,
+                path = "${game.toGameTypeString()}/code/${teamCode.encodeURLPathPart()}",
+                token = authToken
+            )
+            parseTeamSearchResponse(response.status.value, response.bodyAsText())
+        } catch (e: Exception) {
+            Log.e("CFQTeamServer", "Failed to search team by code for game $game: ${e.localizedMessage}")
+            TeamSearchResult.Error
         }
     }
 
