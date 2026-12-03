@@ -41,7 +41,7 @@ val viewModelModule = module {
     viewModelOf(::RecentDetailPageViewModel)
     viewModelOf(::HomeTeamIntroductionViewModel)
     viewModelOf(::HomeTeamLeaderboardViewModel)
-    viewModelOf(::HomeTeamPageViewModel)
+    viewModelOf<HomeTeamPageViewModel>(::HomeTeamPageViewModel)
     viewModelOf(::HomeMemberViewModel)
     viewModelOf(::HomePendingMemberViewModel)
     viewModelOf(::HomeTeamCourseSettingViewModel)
