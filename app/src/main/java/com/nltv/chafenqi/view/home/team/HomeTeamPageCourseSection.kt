@@ -45,6 +45,11 @@ import com.nltv.chafenqi.extension.toDateString
 import com.nltv.chafenqi.model.team.TeamBasicInfo
 import com.nltv.chafenqi.model.team.TeamCourseRecord
 
+internal fun TeamBasicInfo.numberedCourseTracks(): List<Pair<Int, TeamBasicInfo.CourseTrack>> =
+    courseTracks.mapIndexedNotNull { index, track ->
+        track?.let { (index + 1) to it }
+    }
+
 @Composable
 fun HomeTeamPageCourseSection() {
     val model: HomeTeamPageViewModel = viewModel()
@@ -52,11 +57,8 @@ fun HomeTeamPageCourseSection() {
 
     var expanded by remember { mutableStateOf(true) }
 
-    if (
-        state.team.info.courseTrack1 == null &&
-        state.team.info.courseTrack2 == null &&
-        state.team.info.courseTrack3 == null
-        ) {
+    val courseTracks = state.team.info.numberedCourseTracks()
+    if (courseTracks.isEmpty()) {
         Column (
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.Center,
@@ -117,9 +119,9 @@ fun HomeTeamPageCourseSection() {
                                 .fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            HomeTeamCourseItem(1, state.team.info.courseTrack1!!)
-                            HomeTeamCourseItem(2, state.team.info.courseTrack2!!)
-                            HomeTeamCourseItem(3, state.team.info.courseTrack3!!)
+                            courseTracks.forEach { (number, track) ->
+                                HomeTeamCourseItem(number, track)
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
