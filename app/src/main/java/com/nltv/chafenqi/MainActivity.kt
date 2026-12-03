@@ -81,6 +81,7 @@ import com.nltv.chafenqi.view.settings.home.SettingsHomePage
 import com.nltv.chafenqi.view.settings.playerInfo.SettingsInfoPage
 import com.nltv.chafenqi.view.settings.qs.SettingsQSTilePage
 import com.nltv.chafenqi.view.settings.user.SettingsUserPage
+import com.nltv.chafenqi.view.songlist.MaimaiChartPreviewPage
 import com.nltv.chafenqi.view.songlist.SongDetailPage
 import com.nltv.chafenqi.view.songlist.SongListPage
 import com.nltv.chafenqi.view.songlist.comment.CommentPage
@@ -361,6 +362,13 @@ fun LogonPage(navController: NavHostController) {
                     mode = 1,
                     index = navBackStackEntry.arguments?.getString("index")?.toInt() ?: 0,
                     levelIndex = navBackStackEntry.arguments?.getString("levelIndex")?.toInt() ?: 0
+                )
+            }
+            composable(HomeNavItem.SongList.route + "/maimai/{index}/preview/{levelIndex}") { navBackStackEntry ->
+                MaimaiChartPreviewPage(
+                    index = navBackStackEntry.arguments?.getString("index")?.toInt() ?: 0,
+                    levelIndex = navBackStackEntry.arguments?.getString("levelIndex")?.toInt() ?: 0,
+                    navController = navController
                 )
             }
             composable(HomeNavItem.SongList.route + "/maimai/stats/{index}/{levelIndex}") { navBackStackEntry ->

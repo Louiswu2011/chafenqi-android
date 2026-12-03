@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -69,6 +70,7 @@ import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.nltv.chafenqi.BuildConfig
 import com.nltv.chafenqi.SCREEN_PADDING
 import com.nltv.chafenqi.extension.toChunithmDifficultyString
 import com.nltv.chafenqi.view.home.HomeNavItem
@@ -227,6 +229,37 @@ fun SongDetailPage(
                     )
                     Spacer(modifier = Modifier.size(ButtonDefaults.IconSpacing))
                     Text(text = "在Bilibili搜索谱面确认")
+                }
+            }
+            if (mode != 0 && BuildConfig.DEBUG) {
+                var showPreviewDialog by remember { mutableStateOf(false) }
+                TextButton(onClick = { showPreviewDialog = true }) {
+                    Text(text = "谱面预览（原型）")
+                }
+                if (showPreviewDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showPreviewDialog = false },
+                        title = { Text("选择难度") },
+                        text = {
+                            Column {
+                                state.maiDiffInfos.forEach { info ->
+                                    TextButton(
+                                        onClick = {
+                                            showPreviewDialog = false
+                                            navController.navigate(
+                                                HomeNavItem.SongList.route + "/maimai/${index}/preview/${info.levelIndex}"
+                                            )
+                                        }
+                                    ) {
+                                        Text(text = info.difficultyName.ifBlank { maimaiDifficultyTitles.getOrElse(info.levelIndex) { "" } })
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showPreviewDialog = false }) { Text("取消") }
+                        }
+                    )
                 }
             }
             if (mode == 0) {

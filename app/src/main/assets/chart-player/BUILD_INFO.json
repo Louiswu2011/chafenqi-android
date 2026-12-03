@@ -1,0 +1,16 @@
+{
+  "version": "0.1.0",
+  "sha256": "2c8f51c526165b2c56f670d4583e270ab3383eb6e30a21e0b7ffe312a030ebe9",
+  "files": {
+    "audio/900001.wav": "93cdfb59b8afc05c91300f538a0b66d5a4446151e59a52a56ff34ecca31dec92",
+    "audio/900002.wav": "93cdfb59b8afc05c91300f538a0b66d5a4446151e59a52a56ff34ecca31dec92",
+    "charts/900001-SD-2.js": "ed54e7937e4c8a5a77c114e706b3e75c9593ef29edebed151105e71a55845224",
+    "charts/900001-SD-3.js": "23caeb6466bd01c90ed918cd8772365ef86d5cedf63067fc1b71cb574038a4c1",
+    "charts/900002-DX-2.js": "e84493d818f30d3d1ad878bac1bbbe6f96639bd7688a22ed58bd2927e6cea2f7",
+    "charts/900002-DX-3.js": "75a2f1162d8e33ff1da21ef69bd57f480e92606219cb43c1682b40bf6449aaad",
+    "charts/index.js": "632f01518dd7bac43ee122f6a9fd4aba67109ffa585e14936cf9d064292efc21",
+    "index.html": "1e98cd9c9a06ba73742a8ad523390d7ec94053b3cf0409f6ec453aed1dce38be",
+    "player.js": "8a36d2d0a531b4407362656ab6ab1057a6ab79b8b4ecbae5f9edeb47768f8fc0",
+    "style.css": "0f86b0b746c2280f285f10df6576a58772fb4b8a5c17c7820e0307b87eb2772b"
+  }
+}
