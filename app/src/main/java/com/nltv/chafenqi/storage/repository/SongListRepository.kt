@@ -7,17 +7,12 @@ import com.nltv.chafenqi.extension.CHUNITHM_GENRE_STRINGS
 import com.nltv.chafenqi.extension.CHUNITHM_VERSION_STRINGS
 import com.nltv.chafenqi.extension.MAIMAI_GENRE_STRINGS
 import com.nltv.chafenqi.extension.MAIMAI_VERSION_STRINGS
-import com.nltv.chafenqi.networking.CFQServer
 import com.nltv.chafenqi.storage.SettingsStore.Companion.settingsStore
-import com.nltv.chafenqi.storage.db.ChafenqiDatabase
-import com.nltv.chafenqi.storage.db.entity.ChunithmMusicEntryEntity
-import com.nltv.chafenqi.storage.db.entity.MaimaiGenreEntryEntity
-import com.nltv.chafenqi.storage.db.entity.MaimaiMusicEntryEntity
-import com.nltv.chafenqi.storage.db.entity.MaimaiVersionEntryEntity
 import com.nltv.chafenqi.storage.songlist.chunithm.ChunithmMusicEntry
 import com.nltv.chafenqi.storage.songlist.maimai.MaimaiGenreEntry
 import com.nltv.chafenqi.storage.songlist.maimai.MaimaiMusicEntry
 import com.nltv.chafenqi.storage.songlist.maimai.MaimaiVersionEntry
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,12 +23,15 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 
-class SongListRepository(private val db: ChafenqiDatabase) {
+class SongListRepository(
+    private val local: SongListLocalStore,
+    private val remote: SongListRemote,
+    private val versionStore: SongListVersionStore,
+) {
     companion object {
         private const val TAG = "SongListRepository"
     }
 
-    private val dao = db.songListDao()
     private val json = Json { ignoreUnknownKeys = true }
 
     // === StateFlows (list form — for filtering/iteration) ===
@@ -58,14 +56,6 @@ class SongListRepository(private val db: ChafenqiDatabase) {
     private val _chunithmMusicMap = MutableStateFlow<Map<Int, ChunithmMusicEntry>>(emptyMap())
     val chunithmMusicMap: StateFlow<Map<Int, ChunithmMusicEntry>> = _chunithmMusicMap.asStateFlow()
 
-    // === Version hashes ===
-
-    private val _maimaiVersion = MutableStateFlow("")
-    val maimaiVersion: StateFlow<String> = _maimaiVersion.asStateFlow()
-
-    private val _chunithmVersion = MutableStateFlow("")
-    val chunithmVersion: StateFlow<String> = _chunithmVersion.asStateFlow()
-
     // === Filter strings (replaces global var in Values.kt) ===
 
     private val _maimaiGenreStrings = MutableStateFlow<List<String>>(emptyList())
@@ -85,106 +75,113 @@ class SongListRepository(private val db: ChafenqiDatabase) {
     fun initFromRoom(scope: CoroutineScope) {
         scope.launch(Dispatchers.IO) {
             // Observe Room Flow → update memory StateFlows
-            launch {
-                dao.getAllMaimaiMusic().collect { entities ->
-                    val list = entities.map { it.toModel() }
-                    _maimaiMusicList.value = list
-                    _maimaiMusicMap.value = list.associateBy { it.musicId }
-                }
-            }
-            launch {
-                dao.getAllMaimaiGenres().collect { entities ->
-                    _maimaiGenreList.value = entities.map { it.toModel() }
-                }
-            }
-            launch {
-                dao.getAllMaimaiVersions().collect { entities ->
-                    _maimaiVersionList.value = entities.map { it.toModel() }
-                }
-            }
-            launch {
-                dao.getAllChunithmMusic().collect { entities ->
-                    val list = entities.map { it.toModel() }
-                    _chunithmMusicList.value = list
-                    _chunithmMusicMap.value = list.associateBy { it.musicId }
-                }
-            }
+            launch { local.maimaiMusic().collect { applyMaimaiMusic(it) } }
+            launch { local.maimaiGenres().collect { _maimaiGenreList.value = it } }
+            launch { local.maimaiVersions().collect { _maimaiVersionList.value = it } }
+            launch { local.chunithmMusic().collect { applyChunithmMusic(it) } }
         }
+    }
+
+    private fun applyMaimaiMusic(list: List<MaimaiMusicEntry>) {
+        _maimaiMusicList.value = list
+        _maimaiMusicMap.value = list.associateBy { it.musicId }
+    }
+
+    private fun applyChunithmMusic(list: List<ChunithmMusicEntry>) {
+        _chunithmMusicList.value = list
+        _chunithmMusicMap.value = list.associateBy { it.musicId }
     }
 
     // === Remote fetch + cache ===
 
+    /** DataStore → Room migration on first run, then [refresh]. */
     suspend fun refreshFromServer(shouldValidate: Boolean = true, context: Context) {
-        // DataStore → Room migration on first run
         migrateFromDataStoreIfNeeded(context)
+        refresh(shouldValidate)
+    }
 
-        if (shouldValidate) {
-            // Check if remote version changed
-            val remoteMaiVersion = try {
-                CFQServer.statResourceVersion(tag = "maimai_song_list")
-            } catch (e: Exception) { "" }
+    /**
+     * Brings the song lists up to date. Each game is judged on its own:
+     * download when [shouldValidate] is false, the local list is empty, or the remote version differs
+     * from the stored one. When the remote version cannot be obtained, local data is kept.
+     * Only lists that downloaded and parsed successfully (and are non-empty) replace the local ones,
+     * and the version is stored only after all lists of that game were written.
+     */
+    suspend fun refresh(shouldValidate: Boolean = true) {
+        ensureLocalLoaded()
 
-            val remoteChuVersion = try {
-                CFQServer.statResourceVersion(tag = "chunithm_song_list")
-            } catch (e: Exception) { "" }
-
-            if (remoteMaiVersion == _maimaiVersion.value && remoteChuVersion == _chunithmVersion.value) {
-                // No update needed — but still load filter resources from cached data
-                if (_maimaiMusicList.value.isNotEmpty()) {
-                    loadFilterResources()
-                }
-                return
-            }
-            if (remoteMaiVersion.isNotEmpty()) _maimaiVersion.value = remoteMaiVersion
-            if (remoteChuVersion.isNotEmpty()) _chunithmVersion.value = remoteChuVersion
-        }
-
-        // Fetch all data from server
-        val maiMusicJson = CFQServer.apiMaimaiMusicData()
-        val maiGenreJson = CFQServer.apiMaimaiGenreData()
-        val maiVersionJson = CFQServer.apiMaimaiVersionData()
-        val chuMusicJson = CFQServer.apiChuithmMusicData()
-
-        val maiMusicList: List<MaimaiMusicEntry> =
-            if (maiMusicJson.isNotEmpty()) json.decodeFromString(maiMusicJson) else emptyList()
-        val maiGenreList: List<MaimaiGenreEntry> =
-            if (maiGenreJson.isNotEmpty()) json.decodeFromString(maiGenreJson) else emptyList()
-        val maiVersionList: List<MaimaiVersionEntry> =
-            if (maiVersionJson.isNotEmpty()) json.decodeFromString(maiVersionJson) else emptyList()
-        val chuMusicList: List<ChunithmMusicEntry> =
-            if (chuMusicJson.isNotEmpty()) json.decodeFromString(chuMusicJson) else emptyList()
-
-        // Write to Room (REPLACE strategy — upserts by PK)
-        if (maiMusicList.isNotEmpty()) {
-            dao.deleteAllMaimaiMusic()
-            dao.insertAllMaimaiMusic(maiMusicList.map { MaimaiMusicEntryEntity.fromModel(it) })
-        }
-        if (maiGenreList.isNotEmpty()) {
-            dao.deleteAllMaimaiGenres()
-            dao.insertAllMaimaiGenres(maiGenreList.map { MaimaiGenreEntryEntity.fromModel(it) })
-        }
-        if (maiVersionList.isNotEmpty()) {
-            dao.deleteAllMaimaiVersions()
-            dao.insertAllMaimaiVersions(maiVersionList.map { MaimaiVersionEntryEntity.fromModel(it) })
-        }
-        if (chuMusicList.isNotEmpty()) {
-            dao.deleteAllChunithmMusic()
-            dao.insertAllChunithmMusic(chuMusicList.map { ChunithmMusicEntryEntity.fromModel(it) })
-        }
-
-        // Update memory StateFlows (Room Flow will also propagate, but set immediately for sync reads)
-        _maimaiMusicList.value = maiMusicList
-        _maimaiMusicMap.value = maiMusicList.associateBy { it.musicId }
-        _maimaiGenreList.value = maiGenreList
-        _maimaiVersionList.value = maiVersionList
-        _chunithmMusicList.value = chuMusicList
-        _chunithmMusicMap.value = chuMusicList.associateBy { it.musicId }
+        refreshMaimai(shouldValidate)
+        refreshChunithm(shouldValidate)
 
         loadFilterResources()
+    }
 
-        Log.i(TAG, "Song list refreshed: " +
-            "mai=${maiMusicList.size}, maiGenre=${maiGenreList.size}, " +
-            "maiVer=${maiVersionList.size}, chu=${chuMusicList.size}")
+    private suspend fun ensureLocalLoaded() {
+        if (_maimaiMusicList.value.isEmpty()) applyMaimaiMusic(local.maimaiMusic().first())
+        if (_maimaiGenreList.value.isEmpty()) _maimaiGenreList.value = local.maimaiGenres().first()
+        if (_maimaiVersionList.value.isEmpty()) _maimaiVersionList.value = local.maimaiVersions().first()
+        if (_chunithmMusicList.value.isEmpty()) applyChunithmMusic(local.chunithmMusic().first())
+    }
+
+    private suspend fun shouldDownload(
+        game: SongListGame,
+        tag: String,
+        shouldValidate: Boolean,
+        hasLocalData: Boolean,
+    ): Pair<Boolean, String?> {
+        if (!shouldValidate) return true to null
+        val remoteVersion = remote.resourceVersion(tag)?.takeIf { it.isNotBlank() }
+        if (!hasLocalData) return true to remoteVersion
+        if (remoteVersion == null) return false to null
+        return (remoteVersion != versionStore.get(game)) to remoteVersion
+    }
+
+    private suspend fun refreshMaimai(shouldValidate: Boolean) {
+        val (download, remoteVersion) = shouldDownload(
+            SongListGame.MAIMAI, "maimai_song_list", shouldValidate, _maimaiMusicList.value.isNotEmpty(),
+        )
+        if (!download) return
+
+        val music = remote.fetchMaimaiMusic().parseList<MaimaiMusicEntry>()
+        val genres = remote.fetchMaimaiGenres().parseList<MaimaiGenreEntry>()
+        val versions = remote.fetchMaimaiVersions().parseList<MaimaiVersionEntry>()
+
+        music?.let { local.replaceMaimaiMusic(it); applyMaimaiMusic(it) }
+        genres?.let { local.replaceMaimaiGenres(it); _maimaiGenreList.value = it }
+        versions?.let { local.replaceMaimaiVersions(it); _maimaiVersionList.value = it }
+
+        if (music != null && genres != null && versions != null && remoteVersion != null) {
+            versionStore.set(SongListGame.MAIMAI, remoteVersion)
+        }
+        Log.i(TAG, "Maimai song list refreshed: music=${music?.size}, genre=${genres?.size}, version=${versions?.size}")
+    }
+
+    private suspend fun refreshChunithm(shouldValidate: Boolean) {
+        val (download, remoteVersion) = shouldDownload(
+            SongListGame.CHUNITHM, "chunithm_song_list", shouldValidate, _chunithmMusicList.value.isNotEmpty(),
+        )
+        if (!download) return
+
+        val music = remote.fetchChunithmMusic().parseList<ChunithmMusicEntry>()
+        music?.let { local.replaceChunithmMusic(it); applyChunithmMusic(it) }
+
+        if (music != null && remoteVersion != null) {
+            versionStore.set(SongListGame.CHUNITHM, remoteVersion)
+        }
+        Log.i(TAG, "Chunithm song list refreshed: music=${music?.size}")
+    }
+
+    /** Null when the response is missing, unparsable or empty. */
+    private inline fun <reified T> String?.parseList(): List<T>? {
+        if (this.isNullOrBlank()) return null
+        return try {
+            json.decodeFromString<List<T>>(this).takeIf { it.isNotEmpty() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to parse song list response: $e")
+            null
+        }
     }
 
     // === DataStore → Room migration ===
@@ -192,8 +189,7 @@ class SongListRepository(private val db: ChafenqiDatabase) {
     private suspend fun migrateFromDataStoreIfNeeded(context: Context) {
         try {
             val store = context.settingsStore
-            val count = dao.getMaimaiMusicCount()
-            if (count > 0) return // Already migrated
+            if (local.maimaiMusic().first().isNotEmpty()) return // Already migrated
 
             val maiMusicKey = stringPreferencesKey("maimaiMusicList")
             val maiGenreKey = stringPreferencesKey("maimaiGenreList")
@@ -202,29 +198,27 @@ class SongListRepository(private val db: ChafenqiDatabase) {
 
             val maiMusicStr = store.data.map { it[maiMusicKey] ?: "" }.first()
             if (maiMusicStr.isNotEmpty()) {
-                val list: List<MaimaiMusicEntry> = json.decodeFromString(maiMusicStr)
-                dao.insertAllMaimaiMusic(list.map { MaimaiMusicEntryEntity.fromModel(it) })
+                local.replaceMaimaiMusic(json.decodeFromString(maiMusicStr))
             }
 
             val maiGenreStr = store.data.map { it[maiGenreKey] ?: "" }.first()
             if (maiGenreStr.isNotEmpty()) {
-                val list: List<MaimaiGenreEntry> = json.decodeFromString(maiGenreStr)
-                dao.insertAllMaimaiGenres(list.map { MaimaiGenreEntryEntity.fromModel(it) })
+                local.replaceMaimaiGenres(json.decodeFromString(maiGenreStr))
             }
 
             val maiVerStr = store.data.map { it[maiVersionKey] ?: "" }.first()
             if (maiVerStr.isNotEmpty()) {
-                val list: List<MaimaiVersionEntry> = json.decodeFromString(maiVerStr)
-                dao.insertAllMaimaiVersions(list.map { MaimaiVersionEntryEntity.fromModel(it) })
+                local.replaceMaimaiVersions(json.decodeFromString(maiVerStr))
             }
 
             val chuMusicStr = store.data.map { it[chuMusicKey] ?: "" }.first()
             if (chuMusicStr.isNotEmpty()) {
-                val list: List<ChunithmMusicEntry> = json.decodeFromString(chuMusicStr)
-                dao.insertAllChunithmMusic(list.map { ChunithmMusicEntryEntity.fromModel(it) })
+                local.replaceChunithmMusic(json.decodeFromString(chuMusicStr))
             }
 
             Log.i(TAG, "DataStore → Room migration complete")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(TAG, "DataStore migration failed, will fetch from server: $e")
         }
@@ -257,17 +251,13 @@ class SongListRepository(private val db: ChafenqiDatabase) {
     // === Clear ===
 
     suspend fun clearAll() {
-        dao.deleteAllMaimaiMusic()
-        dao.deleteAllMaimaiGenres()
-        dao.deleteAllMaimaiVersions()
-        dao.deleteAllChunithmMusic()
+        local.clearAll()
+        versionStore.clear()
         _maimaiMusicList.value = emptyList()
         _maimaiMusicMap.value = emptyMap()
         _maimaiGenreList.value = emptyList()
         _maimaiVersionList.value = emptyList()
         _chunithmMusicList.value = emptyList()
         _chunithmMusicMap.value = emptyMap()
-        _maimaiVersion.value = ""
-        _chunithmVersion.value = ""
     }
 }
