@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.nltv.chafenqi.model.team.TeamBasicInfo
 import com.nltv.chafenqi.networking.CFQTeamServer
+import com.nltv.chafenqi.networking.TeamSearchResult
 import com.nltv.chafenqi.storage.user.CFQUser
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,6 +34,9 @@ class HomeTeamIntroductionViewModel: ViewModel() {
             }
         }
     }
+
+    suspend fun searchByCode(code: String): TeamSearchResult =
+        CFQTeamServer.searchTeamByCode(user.token, user.mode, code.trim())
 
     fun onApply(teamId: Int, snackbarHostState: SnackbarHostState) {
         viewModelScope.launch {

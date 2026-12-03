@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.KeyboardActions
@@ -92,6 +93,7 @@ import com.nltv.chafenqi.extension.toYMDString
 import com.nltv.chafenqi.model.team.TeamBasicInfo
 import com.nltv.chafenqi.model.team.TeamCreatePayload
 import com.nltv.chafenqi.networking.CFQTeamServer
+import com.nltv.chafenqi.networking.TeamSearchResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -221,16 +223,33 @@ fun HomeTeamIntroductionPageSearchSection(snackbarHostState: SnackbarHostState) 
         )
     )
 
+    var searching by remember { mutableStateOf(false) }
+
     suspend fun onSearch() {
-        if (teamCodeInput.length != 8) return
-        focusManager.clearFocus()
-        searchedTeam = searchState.teams.firstOrNull { it.teamCode == teamCodeInput }
-        if (searchedTeam == null) {
-            snackbarHostState.showSnackbar("未找到团队")
-        } else {
-            confirmApplyUseCase.show()
+        if (searching) return
+        val code = teamCodeInput.trim()
+        if (code.length != 8) return
+        searching = true
+        try {
+            focusManager.clearFocus()
+            teamCodeInput = ""
+            when (val result = searchModel.searchByCode(code)) {
+                is TeamSearchResult.Found -> {
+                    searchedTeam = result.team
+                    confirmApplyUseCase.show()
+                }
+                TeamSearchResult.NotFound -> {
+                    searchedTeam = null
+                    snackbarHostState.showSnackbar("未找到团队")
+                }
+                TeamSearchResult.Error -> {
+                    searchedTeam = null
+                    snackbarHostState.showSnackbar("搜索失败，请检查网络后重试")
+                }
+            }
+        } finally {
+            searching = false
         }
-        teamCodeInput = ""
     }
 
     Column (
@@ -290,24 +309,27 @@ fun HomeTeamIntroductionPageSearchSection(snackbarHostState: SnackbarHostState) 
                     .focusRequester(focus)
             )
 
-            TextButton(onClick = {
-                scope.launch {
-                    onSearch()
+            TextButton(
+                enabled = !searching,
+                onClick = {
+                    scope.launch {
+                        onSearch()
+                    }
                 }
-            }) {
+            ) {
                 Text("加入")
             }
         }
 
+        val promotableTeams = searchState.teams.filter { it.promotable }
         LazyColumn (
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             items(
-                count = searchState.teams.filter { it.promotable }.size,
-                key = { index -> searchState.teams.filter { it.promotable }[index].teamCode }
-            ) { index ->
-                val team = searchState.teams.filter { it.promotable }[index]
+                items = promotableTeams,
+                key = { team -> team.id }
+            ) { team ->
                 HomeTeamIntroductionEntry(team, context) { teamId ->
                     searchModel.onApply(teamId, snackbarHostState)
                 }
