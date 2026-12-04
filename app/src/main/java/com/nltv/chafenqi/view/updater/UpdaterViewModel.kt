@@ -25,6 +25,8 @@ import com.nltv.chafenqi.networking.CFQServer
 import com.nltv.chafenqi.networking.FishServer
 import com.nltv.chafenqi.storage.user.CFQUser
 import com.nltv.chafenqi.updater.ChafenqiProxy
+import com.nltv.chafenqi.updater.ProxyState
+import com.nltv.chafenqi.updater.buildUploadLink
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +35,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import androidx.core.net.toUri
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -92,7 +93,7 @@ val HELPS = listOf(
 )
 
 class UpdaterViewModel : ViewModel() {
-    val token = CFQUser.getInstance().token
+    val token: String get() = CFQUser.getInstance().token
     private val _uiState = MutableStateFlow(UpdaterUiState())
     val uiState: StateFlow<UpdaterUiState> = _uiState.asStateFlow()
 
@@ -207,27 +208,19 @@ class UpdaterViewModel : ViewModel() {
         return null
     }
 
+    val isProxyRunning: StateFlow<Boolean> = ProxyState.instance.running
+
     fun startVPN(context: Context) {
-        Intent(context, ChafenqiProxy::class.java).also {
-            ChafenqiProxy().start(context)
-        }
+        ChafenqiProxy.start(context)
     }
 
     fun stopVPN(context: Context) {
-        Intent(context, ChafenqiProxy::class.java).also {
-            ChafenqiProxy().stop(context)
-        }
+        ChafenqiProxy.stop(context)
     }
 
-    fun buildUri(mode: Int, useAlternativeUrl: Boolean): String {
+    fun buildUri(mode: Int, useAlternativeUrl: Boolean): String? {
         val address = if (useAlternativeUrl) ALTERNATIVE_PORTAL_ADDRESS else PORTAL_ADDRESS
-        return address.toUri()
-            .buildUpon()
-            .appendPath("upload")
-            .appendPath(if (mode == 0) "chunithm" else "maimai")
-            .appendQueryParameter("jwt", token)
-            .build()
-            .toString()
+        return buildUploadLink(address, mode, token)
     }
 
     fun openWeChat(uriHandler: UriHandler, snackbarHostState: SnackbarHostState) {

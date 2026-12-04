@@ -9,12 +9,10 @@ import com.nltv.chafenqi.di.appModule
 import com.nltv.chafenqi.di.userModule
 import com.nltv.chafenqi.di.viewModelModule
 import com.nltv.chafenqi.storage.repository.SongListRepository
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
+import org.koin.core.qualifier.named
 
 val Context.cacheStore: DataStore<Preferences> by preferencesDataStore(name = "cacheStore")
 // const val ONE_SIGNAL_APP_ID = "61d8cb1c-6de2-4b50-af87-f419b2d24ece"
@@ -46,13 +44,10 @@ class ChafenqiApplication : Application() {
         }
 
         val repo: SongListRepository = GlobalContext.get().get()
-        repo.initFromRoom(CoroutineScope(Dispatchers.IO))
+        repo.initFromRoom(GlobalContext.get().get(named("applicationScope")))
 
         // OneSignal setup
         // OneSignal.Debug.logLevel = LogLevel.INFO
         // OneSignal.initWithContext(this, ONE_SIGNAL_APP_ID)
-        CoroutineScope(Dispatchers.IO).launch {
-            // OneSignal.Notifications.requestPermission(true)
-        }
     }
 }
