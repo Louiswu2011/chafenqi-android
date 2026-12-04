@@ -61,7 +61,7 @@ import me.zhanghai.compose.preference.LocalPreferenceFlow
 )
 @Composable
 fun HomePage(navController: NavController) {
-    val model: HomePageViewModel = viewModel<HomePageViewModel>().also { it.update() }
+    val model: HomePageViewModel = viewModel()
     val uiState by model.uiState.collectAsStateWithLifecycle()
     val updaterModel: AppUpdaterViewModel = viewModel()
     val scope = rememberCoroutineScope()
@@ -83,12 +83,8 @@ fun HomePage(navController: NavController) {
     LaunchedEffect(Unit) {
         updaterModel.checkUpdates(snackbarHostState, true)
         Firebase.crashlytics.setUserId(model.user.username)
-        model.checkUpdates()
         model.saveCredentialsToCache(context)
-        if (!model.isLoaded) {
-            model.switchGame(settings.get<Int>("homeDefaultGame") ?: 0)
-            model.isLoaded = true
-        }
+        model.onHomeEnter(settings.get<Int>("homeDefaultGame") ?: 0)
     }
 
 
@@ -163,7 +159,7 @@ fun HomePage(navController: NavController) {
                             .verticalScroll(scrollState),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        if ((model.user.mode == 1 && model.user.maimai.isBasicEmpty) || (model.user.mode == 0 && model.user.chunithm.isBasicEmpty)) {
+                        if ((uiState.mode == 1 && model.user.maimai.isBasicEmpty) || (uiState.mode == 0 && model.user.chunithm.isBasicEmpty)) {
                             EmptyDataPage()
                         } else {
                             HomePageNameplateSection(navController)
