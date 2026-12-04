@@ -48,7 +48,7 @@ fun HomePageTeamSection(navController: NavController) {
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
-                Text(if (state.team == null) "加入或创建团队" else state.team!!.info.displayName, fontWeight = FontWeight.Bold)
+                Text(state.team?.info?.displayName ?: "加入或创建团队", fontWeight = FontWeight.Bold)
             }
         }
 

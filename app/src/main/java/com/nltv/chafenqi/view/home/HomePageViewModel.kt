@@ -4,9 +4,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.util.Log
 import androidx.annotation.MainThread
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -16,7 +13,6 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
-import com.nltv.chafenqi.BuildConfig
 import com.nltv.chafenqi.CFQUserStateViewModel
 import com.nltv.chafenqi.cacheStore
 import com.nltv.chafenqi.data.rank.ChunithmFirstRank
@@ -39,7 +35,6 @@ import com.nltv.chafenqi.storage.user.ChunithmRecentLineup
 import com.nltv.chafenqi.storage.user.MaimaiRecentLineup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +48,7 @@ import kotlinx.datetime.format
 import kotlinx.datetime.format.char
 import kotlinx.datetime.toLocalDateTime
 import java.util.Locale
+import kotlin.coroutines.coroutineContext
 import kotlin.math.ceil
 import kotlin.time.ExperimentalTime
 
@@ -112,122 +108,182 @@ data class HomePageUiState(
     val team: TeamInfo? = null,
 )
 
-class HomePageViewModel : ViewModel() {
+class HomePageViewModel private constructor(
+    val user: CFQUser,
+    private val fetchCurrentTeam: suspend (token: String, mode: Int) -> Int?,
+    private val fetchTeamInfo: suspend (token: String, mode: Int, teamId: Int) -> TeamInfo?,
+) : ViewModel() {
+    constructor() : this(
+        user = CFQUser.getInstance(),
+        fetchCurrentTeam = CFQTeamServer::fetchCurrentTeam,
+        fetchTeamInfo = CFQTeamServer::fetchTeamInfo,
+    )
+
+    companion object {
+        internal fun createForTest(
+            user: CFQUser = CFQUser.getInstance(),
+            fetchCurrentTeam: suspend (token: String, mode: Int) -> Int? = CFQTeamServer::fetchCurrentTeam,
+            fetchTeamInfo: suspend (token: String, mode: Int, teamId: Int) -> TeamInfo? = CFQTeamServer::fetchTeamInfo,
+        ) = HomePageViewModel(user, fetchCurrentTeam, fetchTeamInfo)
+    }
+
     private val tag = "HomePageViewModel"
-    val user = CFQUser.getInstance()
 
     private val _uiState = MutableStateFlow(HomePageUiState())
     val uiState: StateFlow<HomePageUiState> = _uiState.asStateFlow()
 
-    private val maiIndicatorsCount = user.maimai.aux.pastBest.size + user.maimai.aux.newBest.size
-    private val chuIndicatorsCount = user.chunithm.aux.bestList.size + user.chunithm.aux.newList.size
-
     private var previousIndex = -1
     private var refreshJob: Job? = null
-
-    var showNewVersionDialog by mutableStateOf(false)
-    var latestVersionCode = ""
-    var latestBuildNumber = 0
-    private val currentVersionString = BuildConfig.VERSION_NAME
-    val currentVersionCode = currentVersionString.split(" ")[0]
-    val currentBuildNumber = currentVersionString.split(" ")[1]
-        .removePrefix("(")
-        .removeSuffix(")")
-        .toIntOrNull() ?: 0
+    private var teamLoadGeneration: Long = 0L
+    private var teamLoadJob: Job? = null
+    internal val currentTeamLoadJob: Job?
+        get() = teamLoadJob
 
     var isLoaded: Boolean = false
 
-    suspend fun checkUpdates() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val versionData = CFQServer.apiFetchLatestVersion()
-            Log.i(
-                tag,
-                "Current version: $currentVersionCode (${currentBuildNumber}), latest version: ${versionData.androidVersionCode} (${versionData.androidBuild})"
-            )
-            if (!versionData.isLatest(currentVersionCode, currentBuildNumber)) {
-                latestVersionCode = versionData.androidVersionCode
-                latestBuildNumber = versionData.androidBuild.toIntOrNull() ?: 0
-                showNewVersionDialog = true
-            }
+    @MainThread
+    fun onHomeEnter(defaultGame: Int) {
+        if (!isLoaded) {
+            user.mode = defaultGame
+            isLoaded = true
         }
-    }
-
-    fun update() {
-        viewModelScope.launch(Dispatchers.IO) {
-            val currentTeamId = CFQTeamServer.fetchCurrentTeam(user.token, user.mode)
-
-            _uiState.update { currentState ->
-                when (user.mode) {
-                    1 -> {
-                        currentState.copy(
-                            mode = 1,
-                            nickname = user.maimai.info.lastOrNull()?.nickname ?: "",
-                            rating = user.maimai.info.lastOrNull()?.rating.toString(),
-                            playCount = user.maimai.info.lastOrNull()?.playCount.toString(),
-                            canNavigateToRecentList = user.maimai.recent.isNotEmpty(),
-                            canNavigateToRatingList = user.maimai.aux.pastBest.isNotEmpty() && user.maimai.aux.newBest.isNotEmpty(),
-                            nameplateUpdateTime = user.maimai.aux.updateTime,
-                            maiRecentLineup = user.maimai.aux.recommendList.take(3),
-                            maiPastRating = user.maimai.aux.pastRating.toString(),
-                            maiNewRating = user.maimai.aux.newRating.toString(),
-                            maiIndicatorsCount = maiIndicatorsCount,
-                            maiPastIndicatorsCount = user.maimai.aux.pastBest.size,
-                            maiNewIndicatorsCount = user.maimai.aux.newBest.size,
-                            maiPastRatingList = user.maimai.aux.pastBest,
-                            maiNewRatingList = user.maimai.aux.newBest,
-                            indicatorHeights = MutableList(maiIndicatorsCount) { 20.dp },
-                            maiCurrentSelectedRatingEntry = if (user.maimai.aux.pastBest.isNotEmpty()) user.maimai.aux.pastBest.first() else UserMaimaiBestScoreEntry(),
-                            maiCurrentSelectedRatingEntryType = "旧曲",
-                            maiCurrentSelectedRatingEntryRank = 1,
-                            currentSelectedIndicatorIndex = 0,
-                            canOpenMaimaiInfo = user.isPremium && !user.maimai.isExtraEmpty,
-                            shouldShowRatingBar = user.maimai.aux.newBest.isNotEmpty() || user.maimai.aux.pastBest.isNotEmpty(),
-                            currentTeamId = currentTeamId,
-                            team = if (currentTeamId != null) CFQTeamServer.fetchTeamInfo(user.token, user.mode, currentTeamId) else null,
-                        )
-                    }
-
-                    0 -> {
-                        currentState.copy(
-                            mode = 0,
-                            nickname = user.chunithm.info.lastOrNull()?.nickname ?: "",
-                            rating = String.format(Locale.getDefault(), "%.2f", user.chunithm.info.lastOrNull()?.rating),
-                            playCount = user.chunithm.info.lastOrNull()?.playCount.toString(),
-                            nameplateUpdateTime = user.chunithm.aux.updateTime,
-                            canNavigateToRecentList = user.chunithm.recent.isNotEmpty(),
-                            canNavigateToRatingList = !user.chunithm.rating.isEmpty,
-                            chuRecentLineup = user.chunithm.aux.recommendList.take(3),
-                            chuMaxRating = "",
-                            chuBestRating = String.format(Locale.getDefault(), "%.2f", user.chunithm.aux.bestRating),
-                            chuNewRating = String.format(Locale.getDefault(), "%.2f", user.chunithm.aux.newRating),
-                            chuIndicatorsCount = user.chunithm.aux.bestList.size + user.chunithm.aux.newList.size,
-                            chuBestRatingList = user.chunithm.aux.bestList,
-                            chuNewRatingList = user.chunithm.aux.newList,
-                            indicatorHeights = MutableList(chuIndicatorsCount) { 20.dp },
-                            chuCurrentSelectedRatingEntry = if (user.chunithm.aux.bestList.isNotEmpty()) user.chunithm.aux.bestList.first() else UserChunithmRatingListEntry(),
-                            chuCurrentSelectedRatingEntryType = "旧曲",
-                            chuCurrentSelectedRatingEntryRank = 1,
-                            currentSelectedIndicatorIndex = 0,
-                            canOpenChunithmInfo = user.isPremium && !user.chunithm.isExtraEmpty,
-                            shouldShowRatingBar = user.chunithm.aux.bestList.isNotEmpty() || user.chunithm.aux.newList.isNotEmpty(),
-                            currentTeamId = currentTeamId,
-                            team = if (currentTeamId != null) CFQTeamServer.fetchTeamInfo(user.token, user.mode, currentTeamId) else null,
-                        )
-                    }
-
-                    else -> {
-                        currentState
-                    }
-                }
-            }
-        }
-    }
-
-    fun switchGame() {
-        user.mode = 1 - user.mode
         update()
     }
 
+    @MainThread
+    fun update() {
+        syncLocalUiState()
+        loadTeamForCurrentState()
+    }
+
+    private fun syncLocalUiState() {
+        _uiState.update { currentState ->
+            val modeChanged = currentState.mode != user.mode
+            val preservedTeamId = if (modeChanged) null else currentState.currentTeamId
+            val preservedTeam = if (modeChanged) null else currentState.team
+
+            when (user.mode) {
+                1 -> {
+                    val maiIndicatorsCount = user.maimai.aux.pastBest.size + user.maimai.aux.newBest.size
+                    currentState.copy(
+                        mode = 1,
+                        nickname = user.maimai.info.lastOrNull()?.nickname ?: "",
+                        rating = user.maimai.info.lastOrNull()?.rating.toString(),
+                        playCount = user.maimai.info.lastOrNull()?.playCount.toString(),
+                        canNavigateToRecentList = user.maimai.recent.isNotEmpty(),
+                        canNavigateToRatingList = user.maimai.aux.pastBest.isNotEmpty() && user.maimai.aux.newBest.isNotEmpty(),
+                        nameplateUpdateTime = user.maimai.aux.updateTime,
+                        maiRecentLineup = user.maimai.aux.recommendList.take(3),
+                        maiPastRating = user.maimai.aux.pastRating.toString(),
+                        maiNewRating = user.maimai.aux.newRating.toString(),
+                        maiIndicatorsCount = maiIndicatorsCount,
+                        maiPastIndicatorsCount = user.maimai.aux.pastBest.size,
+                        maiNewIndicatorsCount = user.maimai.aux.newBest.size,
+                        maiPastRatingList = user.maimai.aux.pastBest,
+                        maiNewRatingList = user.maimai.aux.newBest,
+                        indicatorHeights = MutableList(maiIndicatorsCount) { 20.dp },
+                        maiCurrentSelectedRatingEntry = if (user.maimai.aux.pastBest.isNotEmpty()) user.maimai.aux.pastBest.first() else UserMaimaiBestScoreEntry(),
+                        maiCurrentSelectedRatingEntryType = "旧曲",
+                        maiCurrentSelectedRatingEntryRank = 1,
+                        currentSelectedIndicatorIndex = 0,
+                        canOpenMaimaiInfo = user.isPremium && !user.maimai.isExtraEmpty,
+                        shouldShowRatingBar = user.maimai.aux.newBest.isNotEmpty() || user.maimai.aux.pastBest.isNotEmpty(),
+                        currentTeamId = preservedTeamId,
+                        team = preservedTeam,
+                    )
+                }
+
+                0 -> {
+                    val chuIndicatorsCount = user.chunithm.aux.bestList.size + user.chunithm.aux.newList.size
+                    currentState.copy(
+                        mode = 0,
+                        nickname = user.chunithm.info.lastOrNull()?.nickname ?: "",
+                        rating = String.format(Locale.getDefault(), "%.2f", user.chunithm.info.lastOrNull()?.rating),
+                        playCount = user.chunithm.info.lastOrNull()?.playCount.toString(),
+                        nameplateUpdateTime = user.chunithm.aux.updateTime,
+                        canNavigateToRecentList = user.chunithm.recent.isNotEmpty(),
+                        canNavigateToRatingList = !user.chunithm.rating.isEmpty,
+                        chuRecentLineup = user.chunithm.aux.recommendList.take(3),
+                        chuMaxRating = "",
+                        chuBestRating = String.format(Locale.getDefault(), "%.2f", user.chunithm.aux.bestRating),
+                        chuNewRating = String.format(Locale.getDefault(), "%.2f", user.chunithm.aux.newRating),
+                        chuIndicatorsCount = chuIndicatorsCount,
+                        chuBestRatingList = user.chunithm.aux.bestList,
+                        chuNewRatingList = user.chunithm.aux.newList,
+                        indicatorHeights = MutableList(chuIndicatorsCount) { 20.dp },
+                        chuCurrentSelectedRatingEntry = if (user.chunithm.aux.bestList.isNotEmpty()) user.chunithm.aux.bestList.first() else UserChunithmRatingListEntry(),
+                        chuCurrentSelectedRatingEntryType = "旧曲",
+                        chuCurrentSelectedRatingEntryRank = 1,
+                        currentSelectedIndicatorIndex = 0,
+                        canOpenChunithmInfo = user.isPremium && !user.chunithm.isExtraEmpty,
+                        shouldShowRatingBar = user.chunithm.aux.bestList.isNotEmpty() || user.chunithm.aux.newList.isNotEmpty(),
+                        currentTeamId = preservedTeamId,
+                        team = preservedTeam,
+                    )
+                }
+
+                else -> currentState
+            }
+        }
+    }
+
+    private fun loadTeamForCurrentState() {
+        val requestMode = user.mode
+        val requestToken = user.token
+        val generation = ++teamLoadGeneration
+
+        teamLoadJob?.cancel()
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
+            try {
+                val teamId = fetchCurrentTeam(requestToken, requestMode)
+                ensureActive()
+                if (!isCurrentTeamRequest(generation, requestMode, requestToken)) return@launch
+
+                val teamInfo = if (teamId != null) {
+                    fetchTeamInfo(requestToken, requestMode, teamId)
+                } else {
+                    null
+                }
+                ensureActive()
+                if (!isCurrentTeamRequest(generation, requestMode, requestToken)) return@launch
+
+                _uiState.update { currentState ->
+                    if (currentState.mode != requestMode) {
+                        currentState
+                    } else {
+                        currentState.copy(
+                            currentTeamId = teamId,
+                            team = teamInfo,
+                        )
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Log.e(tag, "Failed to load team info for mode $requestMode.", error)
+            } finally {
+                if (teamLoadJob === self) {
+                    teamLoadJob = null
+                }
+            }
+        }
+        teamLoadJob = job
+        job.start()
+    }
+
+    private fun isCurrentTeamRequest(
+        generation: Long,
+        requestMode: Int,
+        requestToken: String,
+    ): Boolean = generation == teamLoadGeneration && user.mode == requestMode && user.token == requestToken
+
+    @MainThread
+    fun switchGame() {
+        switchGame(1 - user.mode)
+    }
+
+    @MainThread
     fun switchGame(game: Int) {
         // Log.i(tag, "Switching game mode from ${user.mode} to ${1 - user.mode}...")
         user.mode = game
