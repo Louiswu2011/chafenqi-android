@@ -43,16 +43,23 @@ import kotlin.coroutines.cancellation.CancellationException
 
 class CFQServer {
     companion object {
-        var defaultPath = "http://43.139.107.206:8998"
-
-        fun setDefaultServerPath(path: String) {
-            defaultPath = path
-        }
+        val defaultPath = "http://43.139.107.206:8998"
 
         fun getInstance(): CFQServer = org.koin.core.context.GlobalContext.get().get()
 
-        val b30Path = "$defaultPath/api/user/chunithm/image/b30"
-        val b50Path = "$defaultPath/api/user/maimai/image/b50"
+        private fun imagePathFor(baseUrl: String, path: String): String =
+            "${baseUrl.trimEnd('/')}$path"
+
+        internal fun b30PathFor(baseUrl: String = defaultPath): String =
+            imagePathFor(baseUrl, "/api/user/chunithm/image/b30")
+
+        internal fun b50PathFor(baseUrl: String = defaultPath): String =
+            imagePathFor(baseUrl, "/api/user/maimai/image/b50")
+
+        val b30Path: String
+            get() = b30PathFor(defaultPath)
+        val b50Path: String
+            get() = b50PathFor(defaultPath)
 
         /** Shared decoder; Json instances are thread-safe and costly to create. */
         val decoder = Json { ignoreUnknownKeys = true }
