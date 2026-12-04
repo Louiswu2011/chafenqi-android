@@ -3,23 +3,29 @@ package com.nltv.chafenqi.updater
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.net.VpnService
-import android.content.ComponentName
-import android.os.Handler
-import android.os.Looper
 import android.os.ParcelFileDescriptor
-import android.service.quicksettings.TileService
-import com.nltv.chafenqi.tile.UpdaterTileService
 import android.os.PowerManager
 import android.os.PowerManager.WakeLock
+import android.service.quicksettings.TileService
 import android.util.Log
+import androidx.annotation.Keep
 import androidx.core.app.NotificationCompat
 import com.nltv.chafenqi.ChafenqiApplication
 import com.nltv.chafenqi.R
+import com.nltv.chafenqi.tile.UpdaterTileService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
 import java.io.IOException
+import java.util.concurrent.Executors
 
 class ChafenqiProxy : VpnService() {
     companion object {
@@ -28,6 +34,9 @@ class ChafenqiProxy : VpnService() {
         private const val ACTION_STOP = "stop"
         private const val NOTIFICATION_ID = 101
 
+        @Volatile
+        private var serviceActive = false
+
         init {
             System.loadLibrary("tun2http")
         }
@@ -35,23 +44,34 @@ class ChafenqiProxy : VpnService() {
         fun start(context: Context) {
             val intent = Intent(context, ChafenqiProxy::class.java)
             intent.action = ACTION_START
-            context.startForegroundService(intent)
+            serviceActive = true
+            try {
+                context.startForegroundService(intent)
+            } catch (ex: Throwable) {
+                serviceActive = false
+                throw ex
+            }
         }
 
         fun stop(context: Context) {
-            // Only talk to the service when it is running, otherwise startForeground would never be called.
-            if (!ProxyState.instance.running.value) return
+            // Only talk to the service when it is running or starting, otherwise startService in background throws.
+            if (!ProxyState.instance.running.value && !serviceActive) return
             val intent = Intent(context, ChafenqiProxy::class.java)
             intent.action = ACTION_STOP
-            context.startService(intent)
+            try {
+                context.startService(intent)
+            } catch (ex: IllegalStateException) {
+                Log.w(TAG, "stop ignored because service cannot be started in background: $ex")
+            }
         }
     }
 
     @Volatile
     private var wlInstance: WakeLock? = null
 
-    private var lastBuilder: VpnService.Builder? = null
-    private var vpn: ParcelFileDescriptor? = null
+    private lateinit var workerDispatcher: ExecutorCoroutineDispatcher
+    private lateinit var serviceScope: CoroutineScope
+    private lateinit var controller: ProxyLifecycleController<ParcelFileDescriptor>
 
     @Suppress("unused")
     @Synchronized
@@ -75,7 +95,7 @@ class ChafenqiProxy : VpnService() {
         rcode: Int,
         proxyIp: String?,
         proxyPort: Int
-    )
+    ): Boolean
 
     private external fun jni_stop(tun: Int)
 
@@ -83,51 +103,11 @@ class ChafenqiProxy : VpnService() {
 
     private external fun jni_done()
 
-    private fun cleanup() {
-        val pfd = vpn
-        if (pfd != null) {
-            stopNative(pfd)
-            stopVPN(pfd)
-        }
-        vpn = null
-        ProxyState.instance.onStopped()
-    }
-
-    private fun startProxy() {
-        if (vpn != null) return
-        if (VpnService.prepare(this) != null) {
-            Log.w(TAG, "VPN permission not granted, stopping")
-            giveUp()
-            return
-        }
-        val pfd = try {
-            startVPN(getBuilder())
-        } catch (ex: SecurityException) {
-            Log.w(TAG, "establish denied: $ex")
-            null
-        }
-        if (pfd == null) {
-            Log.w(TAG, "Failed to establish VPN, stopping")
-            giveUp()
-            return
-        }
-        vpn = pfd
-        startNative(pfd)
-        ProxyState.instance.onStarted()
-    }
-
-    private fun giveUp() {
-        cleanup()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
-    }
-
     override fun onRevoke() {
         Log.i(TAG, "Revoke")
-        cleanup()
-        ProxyState.instance.onRevoked()
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        super.onRevoke()
+        // Do not call super.onRevoke() synchronously: it immediately calls stopSelf(), which would
+        // block the main thread in onDestroy() before native teardown finishes in the background.
+        controller.onRevoke()
     }
 
     @Throws(SecurityException::class)
@@ -172,10 +152,10 @@ class ChafenqiProxy : VpnService() {
         return builder
     }
 
-    private fun startNative(vpn: ParcelFileDescriptor) {
+    private fun startNative(vpn: ParcelFileDescriptor): Boolean {
         val proxyHost = "43.139.107.206"
         val proxyPort = 8999
-        jni_start(vpn.fd, false, 3, proxyHost, proxyPort)
+        return jni_start(vpn.fd, false, 3, proxyHost, proxyPort)
     }
 
     private fun stopNative(vpn: ParcelFileDescriptor) {
@@ -202,14 +182,19 @@ class ChafenqiProxy : VpnService() {
         }
     }
 
+    @Keep
+    @Suppress("unused")
+    private fun nativeStarted() {
+        Log.i(TAG, "Native started")
+        controller.onNativeStarted()
+    }
+
     // Called from native code, possibly on a native thread: never call jni_stop from here.
+    @Keep
     @Suppress("unused")
     private fun nativeExit(reason: String?) {
         Log.w(TAG, "Native exit reason=$reason")
-        if (reason != null) {
-            ProxyState.instance.onNativeExit(reason)
-            Handler(Looper.getMainLooper()).post { giveUp() }
-        }
+        controller.onNativeExit(reason)
     }
 
     // Called from native code
@@ -224,6 +209,7 @@ class ChafenqiProxy : VpnService() {
     }
 
     override fun onCreate() {
+        serviceActive = true
         // Native init
         jni_init()
         super.onCreate()
@@ -237,6 +223,33 @@ class ChafenqiProxy : VpnService() {
                 Log.w(TAG, "requestListeningState failed: $ex")
             }
         }
+        val executor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "ChafenqiProxy-Lifecycle").apply { isDaemon = true }
+        }
+        workerDispatcher = executor.asCoroutineDispatcher()
+        serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        controller = ProxyLifecycleController(
+            proxyState = ProxyState.instance,
+            scope = serviceScope,
+            workerDispatcher = workerDispatcher,
+            mainDispatcher = Dispatchers.Main.immediate,
+            hasVpnPermission = { VpnService.prepare(this) == null },
+            establishVpn = {
+                try {
+                    startVPN(getBuilder())
+                } catch (ex: SecurityException) {
+                    Log.w(TAG, "establish denied: $ex")
+                    null
+                }
+            },
+            startNative = { pfd -> startNative(pfd) },
+            stopNative = { pfd -> stopNative(pfd) },
+            closeVpn = { pfd -> stopVPN(pfd) },
+            stopServiceUi = {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        )
     }
 
     private fun buildNotification(): Notification {
@@ -274,22 +287,26 @@ class ChafenqiProxy : VpnService() {
             ACTION_START -> {
                 // Must be called promptly after startForegroundService.
                 startForeground(NOTIFICATION_ID, buildNotification())
-                startProxy()
+                controller.requestStart()
             }
-            ACTION_STOP -> giveUp()
+            ACTION_STOP -> controller.requestStop()
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
         Log.i(TAG, "Destroy")
+        serviceActive = false
         try {
-            cleanup()
+            controller.onDestroyBlocking()
         } catch (ex: Throwable) {
             Log.e(TAG, "cleanup failed: $ex\n${Log.getStackTraceString(ex)}")
+        } finally {
+            serviceScope.cancel()
+            workerDispatcher.close()
+            ProxyState.instance.onChange = {}
+            jni_done()
+            super.onDestroy()
         }
-        ProxyState.instance.onChange = {}
-        jni_done()
-        super.onDestroy()
     }
 }

@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <pthread.h>
+#include <signal.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <dirent.h>
@@ -37,6 +38,7 @@
 #define EPOLL_TIMEOUT 3600 // seconds
 #define EPOLL_EVENTS 20
 #define EPOLL_MIN_CHECK 100 // milliseconds
+#define MAX_READ_BATCH 64
 
 #define ICMP4_MAXMSG (IP_MAXPACKET - 20 - 8) // bytes (socket)
 #define ICMP6_MAXMSG (IPV6_MAXPACKET - 40 - 8) // bytes (socket)
@@ -278,6 +280,14 @@ typedef struct dhcp_option {
 } __packed;
 
 // Prototypes
+
+extern JavaVM *jvm;
+extern int pipefds[2];
+extern pthread_t thread_id;
+extern int has_thread;
+extern volatile sig_atomic_t stop_requested;
+extern pthread_mutex_t lock;
+extern pthread_mutex_t thread_lock;
 
 void handle_signal(int sig, siginfo_t *info, void *context);
 
