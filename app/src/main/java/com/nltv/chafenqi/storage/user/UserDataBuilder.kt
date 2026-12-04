@@ -46,6 +46,7 @@ data class MaimaiSnapshot(
     val extra: UserMaimaiExtraInfo,
     val isExtraEmpty: Boolean,
     val log: MaimaiLogData?,
+    val isBasicEmpty: Boolean = false,
     val pastBest: List<UserMaimaiBestScoreEntry> = emptyList(),
     val newBest: List<UserMaimaiBestScoreEntry> = emptyList(),
     val pastRating: Int = 0,
@@ -53,7 +54,19 @@ data class MaimaiSnapshot(
     val updateTime: String = "",
     val recommendList: List<MaimaiRecentLineup> = emptyList(),
     val levelInfo: List<MaimaiLevelInfo> = emptyList(),
-)
+) {
+    companion object {
+        val EMPTY = MaimaiSnapshot(
+            info = emptyList(),
+            best = emptyList(),
+            recent = emptyList(),
+            extra = UserMaimaiExtraInfo(),
+            isExtraEmpty = true,
+            log = null,
+            isBasicEmpty = true,
+        )
+    }
+}
 
 /** Immutable result of loading and post-processing a user's chunithm data. */
 data class ChunithmSnapshot(
@@ -64,6 +77,7 @@ data class ChunithmSnapshot(
     val extra: UserChunithmExtraInfo,
     val isExtraEmpty: Boolean,
     val log: ChunithmLogData?,
+    val isBasicEmpty: Boolean = false,
     val bestList: List<UserChunithmRatingListEntry> = emptyList(),
     val newList: List<UserChunithmRatingListEntry> = emptyList(),
     val bestRating: Double = 0.0,
@@ -71,7 +85,20 @@ data class ChunithmSnapshot(
     val updateTime: String = "",
     val recommendList: List<ChunithmRecentLineup> = emptyList(),
     val levelInfo: List<ChunithmLevelInfo> = emptyList(),
-)
+) {
+    companion object {
+        val EMPTY = ChunithmSnapshot(
+            info = emptyList(),
+            best = emptyList(),
+            recent = emptyList(),
+            rating = UserChunithmRatingList(),
+            extra = UserChunithmExtraInfo(),
+            isExtraEmpty = true,
+            log = null,
+            isBasicEmpty = true,
+        )
+    }
+}
 
 /**
  * Associates scores with songs and computes all derived data. Pure apart from filling the

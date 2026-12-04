@@ -17,9 +17,25 @@ import com.nltv.chafenqi.storage.log.MaimaiLogData
 import com.onesignal.OneSignal
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 
 data class ChunithmRecentLineup(val entry: UserChunithmRecentScoreEntry, val tag: String)
 data class MaimaiRecentLineup(val entry: UserMaimaiRecentScoreEntry, val tag: String)
+
+/** Immutable snapshot of the authenticated user's session and loaded game data. */
+data class UserSnapshot(
+    val token: String = "",
+    val userId: Long = -1L,
+    val username: String = "",
+    val isPremium: Boolean = false,
+    val mode: Int = 1,
+    val maimai: MaimaiSnapshot = MaimaiSnapshot.EMPTY,
+    val chunithm: ChunithmSnapshot = ChunithmSnapshot.EMPTY,
+)
 
 class CFQUser {
     companion object {
@@ -28,179 +44,246 @@ class CFQUser {
 
     private val tag = "CFQUser"
 
+    private val _state = MutableStateFlow(UserSnapshot())
+    val state: StateFlow<UserSnapshot> = _state.asStateFlow()
+
     var remoteOptions = CFQUserOptions()
 
-    var token = ""
-    var userId = -1L
+    var token: String
+        get() = _state.value.token
+        set(value) {
+            _state.update { it.copy(token = value) }
+        }
 
-    var username = ""
-    var isPremium = false
+    var userId: Long
+        get() = _state.value.userId
+        set(value) {
+            _state.update { it.copy(userId = value) }
+        }
 
-    var mode = 1
+    var username: String
+        get() = _state.value.username
+        set(value) {
+            _state.update { it.copy(username = value) }
+        }
 
-    var maimai = Maimai()
-    var chunithm = Chunithm()
+    var isPremium: Boolean
+        get() = _state.value.isPremium
+        set(value) {
+            _state.update { it.copy(isPremium = value) }
+        }
+
+    var mode: Int
+        get() = _state.value.mode
+        set(value) {
+            _state.update { it.copy(mode = value) }
+        }
+
+    val maimai = Maimai()
+    val chunithm = Chunithm()
 
     inner class Maimai {
-        var info = listOf<UserMaimaiPlayerInfoEntry>()
-        var best = listOf<UserMaimaiBestScoreEntry>()
-        var recent = listOf<UserMaimaiRecentScoreEntry>()
-        var extra = UserMaimaiExtraInfo()
-        var log: MaimaiLogData? = null
+        val info: List<UserMaimaiPlayerInfoEntry>
+            get() = _state.value.maimai.info
+        val best: List<UserMaimaiBestScoreEntry>
+            get() = _state.value.maimai.best
+        val recent: List<UserMaimaiRecentScoreEntry>
+            get() = _state.value.maimai.recent
+        val extra: UserMaimaiExtraInfo
+            get() = _state.value.maimai.extra
+        val log: MaimaiLogData?
+            get() = _state.value.maimai.log
 
-        var isBasicEmpty = true
-        var isExtraEmpty = true
+        val isBasicEmpty: Boolean
+            get() = _state.value.maimai.isBasicEmpty
+        val isExtraEmpty: Boolean
+            get() = _state.value.maimai.isExtraEmpty
 
         val aux = Aux()
 
         inner class Aux {
-            var pastBest = listOf<UserMaimaiBestScoreEntry>()
-            var newBest = listOf<UserMaimaiBestScoreEntry>()
-            var pastRating: Int = 0
-            var newRating: Int = 0
-            var updateTime: String = ""
+            val pastBest: List<UserMaimaiBestScoreEntry>
+                get() = _state.value.maimai.pastBest
+            val newBest: List<UserMaimaiBestScoreEntry>
+                get() = _state.value.maimai.newBest
+            val pastRating: Int
+                get() = _state.value.maimai.pastRating
+            val newRating: Int
+                get() = _state.value.maimai.newRating
+            val updateTime: String
+                get() = _state.value.maimai.updateTime
 
-            var recommendList: List<MaimaiRecentLineup> = emptyList()
-            var levelInfo: List<MaimaiLevelInfo> = emptyList()
+            val recommendList: List<MaimaiRecentLineup>
+                get() = _state.value.maimai.recommendList
+            val levelInfo: List<MaimaiLevelInfo>
+                get() = _state.value.maimai.levelInfo
 
             fun reset() {
-                pastBest = listOf()
-                newBest = listOf()
-                pastRating = 0
-                newRating = 0
-                updateTime = ""
-                recommendList = emptyList()
-                levelInfo = emptyList()
+                _state.update { current ->
+                    current.copy(
+                        maimai = current.maimai.copy(
+                            pastBest = emptyList(),
+                            newBest = emptyList(),
+                            pastRating = 0,
+                            newRating = 0,
+                            updateTime = "",
+                            recommendList = emptyList(),
+                            levelInfo = emptyList(),
+                        )
+                    )
+                }
             }
         }
 
-        /** Replaces all loaded data at once. Call on the main thread. */
+        /** Replaces all loaded data at once. */
         fun apply(snapshot: MaimaiSnapshot) {
-            info = snapshot.info
-            best = snapshot.best
-            recent = snapshot.recent
-            extra = snapshot.extra
-            log = snapshot.log
-            isExtraEmpty = snapshot.isExtraEmpty
-            aux.pastBest = snapshot.pastBest
-            aux.newBest = snapshot.newBest
-            aux.pastRating = snapshot.pastRating
-            aux.newRating = snapshot.newRating
-            aux.updateTime = snapshot.updateTime
-            aux.recommendList = snapshot.recommendList
-            aux.levelInfo = snapshot.levelInfo
-            isBasicEmpty = false
+            val applied = snapshot.copy(isBasicEmpty = false)
+            _state.update { it.copy(maimai = applied) }
             Log.i(tag, "Loaded maimai user data.")
         }
 
         fun reset() {
-            info = emptyList()
-            best = emptyList()
-            recent = emptyList()
-            extra = UserMaimaiExtraInfo()
-            isBasicEmpty = true
-            isExtraEmpty = true
-            aux.reset()
-            log?.reset()
+            val previous = _state.getAndUpdate { it.copy(maimai = MaimaiSnapshot.EMPTY) }
+            previous.maimai.log?.reset()
         }
     }
 
     inner class Chunithm {
-        var info = listOf<UserChunithmPlayerInfoEntry>()
-        var best = listOf<UserChunithmBestScoreEntry>()
-        var recent = listOf<UserChunithmRecentScoreEntry>()
-        var rating = UserChunithmRatingList()
-        var extra = UserChunithmExtraInfo()
-        var log: ChunithmLogData? = null
+        val info: List<UserChunithmPlayerInfoEntry>
+            get() = _state.value.chunithm.info
+        val best: List<UserChunithmBestScoreEntry>
+            get() = _state.value.chunithm.best
+        val recent: List<UserChunithmRecentScoreEntry>
+            get() = _state.value.chunithm.recent
+        val rating: UserChunithmRatingList
+            get() = _state.value.chunithm.rating
+        val extra: UserChunithmExtraInfo
+            get() = _state.value.chunithm.extra
+        val log: ChunithmLogData?
+            get() = _state.value.chunithm.log
 
-        var isBasicEmpty = true
-        var isExtraEmpty = true
+        val isBasicEmpty: Boolean
+            get() = _state.value.chunithm.isBasicEmpty
+        val isExtraEmpty: Boolean
+            get() = _state.value.chunithm.isExtraEmpty
 
         val aux = Aux()
 
         inner class Aux {
-            var bestList = listOf<UserChunithmRatingListEntry>()
-            var newList = listOf<UserChunithmRatingListEntry>()
-            var bestRating: Double = 0.0
-            var newRating: Double = 0.0
-            var updateTime: String = ""
+            val bestList: List<UserChunithmRatingListEntry>
+                get() = _state.value.chunithm.bestList
+            val newList: List<UserChunithmRatingListEntry>
+                get() = _state.value.chunithm.newList
+            val bestRating: Double
+                get() = _state.value.chunithm.bestRating
+            val newRating: Double
+                get() = _state.value.chunithm.newRating
+            val updateTime: String
+                get() = _state.value.chunithm.updateTime
 
-            var recommendList: List<ChunithmRecentLineup> = emptyList()
-            var levelInfo: List<ChunithmLevelInfo> = emptyList()
+            val recommendList: List<ChunithmRecentLineup>
+                get() = _state.value.chunithm.recommendList
+            val levelInfo: List<ChunithmLevelInfo>
+                get() = _state.value.chunithm.levelInfo
 
             fun reset() {
-                bestList = listOf()
-                newList = listOf()
-                bestRating = 0.0
-                newRating = 0.0
-                updateTime = ""
-                recommendList = emptyList()
-                levelInfo = emptyList()
+                _state.update { current ->
+                    current.copy(
+                        chunithm = current.chunithm.copy(
+                            bestList = emptyList(),
+                            newList = emptyList(),
+                            bestRating = 0.0,
+                            newRating = 0.0,
+                            updateTime = "",
+                            recommendList = emptyList(),
+                            levelInfo = emptyList(),
+                        )
+                    )
+                }
             }
         }
 
-        /** Replaces all loaded data at once. Call on the main thread. */
+        /** Replaces all loaded data at once. */
         fun apply(snapshot: ChunithmSnapshot) {
-            info = snapshot.info
-            best = snapshot.best
-            recent = snapshot.recent
-            rating = snapshot.rating
-            extra = snapshot.extra
-            log = snapshot.log
-            isExtraEmpty = snapshot.isExtraEmpty
-            aux.bestList = snapshot.bestList
-            aux.newList = snapshot.newList
-            aux.bestRating = snapshot.bestRating
-            aux.newRating = snapshot.newRating
-            aux.updateTime = snapshot.updateTime
-            aux.recommendList = snapshot.recommendList
-            aux.levelInfo = snapshot.levelInfo
-            isBasicEmpty = false
+            val applied = snapshot.copy(isBasicEmpty = false)
+            _state.update { it.copy(chunithm = applied) }
             Log.i(tag, "Loaded chunithm user data.")
         }
 
         fun reset() {
-            info = emptyList()
-            best = emptyList()
-            recent = emptyList()
-            rating = UserChunithmRatingList()
-            extra = UserChunithmExtraInfo()
-            isBasicEmpty = true
-            isExtraEmpty = true
-            aux.reset()
-            log?.reset()
+            val previous = _state.getAndUpdate { it.copy(chunithm = ChunithmSnapshot.EMPTY) }
+            previous.chunithm.log?.reset()
+        }
+    }
+
+    /** Atomically commits [snapshot] only if the active session still owns [expectedToken]. */
+    fun applyMaimaiIfTokenMatches(expectedToken: String, snapshot: MaimaiSnapshot): Boolean {
+        val applied = snapshot.copy(isBasicEmpty = false)
+        val updated = updateIfTokenMatches(expectedToken) { it.copy(maimai = applied) }
+        if (updated) {
+            Log.i(tag, "Loaded maimai user data.")
+        }
+        return updated
+    }
+
+    /** Atomically commits [snapshot] only if the active session still owns [expectedToken]. */
+    fun applyChunithmIfTokenMatches(expectedToken: String, snapshot: ChunithmSnapshot): Boolean {
+        val applied = snapshot.copy(isBasicEmpty = false)
+        val updated = updateIfTokenMatches(expectedToken) { it.copy(chunithm = applied) }
+        if (updated) {
+            Log.i(tag, "Loaded chunithm user data.")
+        }
+        return updated
+    }
+
+    private inline fun updateIfTokenMatches(
+        expectedToken: String,
+        transform: (UserSnapshot) -> UserSnapshot,
+    ): Boolean {
+        if (expectedToken.isEmpty()) return false
+        while (true) {
+            val current = _state.value
+            if (current.token != expectedToken) return false
+            val next = transform(current)
+            if (_state.compareAndSet(current, next)) return true
         }
     }
 
     @OptIn(ExperimentalTime::class)
     suspend fun createProfile(authToken: String, username: String) {
-        token = authToken
-        this.username = username
+        _state.update { it.copy(token = authToken, username = username) }
 
         val userInfo = CFQServer.apiUserInfo(authToken)
+        val premium = (userInfo?.premiumUntil ?: 0L) >= Clock.System.now().epochSeconds
+        val id = userInfo?.id ?: -1L
 
-        isPremium = (userInfo?.premiumUntil ?: 0L) >= Clock.System.now().epochSeconds
-        userId = userInfo?.id ?: -1L
+        _state.update { current ->
+            if (current.token == authToken) {
+                current.copy(isPremium = premium, userId = id)
+            } else {
+                current
+            }
+        }
 
         this.remoteOptions.sync(authToken)
 
-        Log.i(tag, "User is${if (isPremium) "" else " not"} premium")
+        Log.i(tag, "User is${if (premium) "" else " not"} premium")
     }
 
     fun clearProfile() {
-        token = ""
-        username = ""
-        userId = -1L
-        isPremium = false
-
+        val previous = _state.getAndUpdate { current -> UserSnapshot(mode = current.mode) }
         remoteOptions = CFQUserOptions()
-        maimai.reset()
-        chunithm.reset()
+        previous.maimai.log?.reset()
+        previous.chunithm.log?.reset()
     }
 
     @OptIn(ExperimentalTime::class)
     suspend fun refreshPremiumStatus() {
-        isPremium = (CFQServer.apiUserInfo(token)?.premiumUntil ?: 0L) >= Clock.System.now().epochSeconds
+        val currentToken = _state.value.token
+        val premium = (CFQServer.apiUserInfo(currentToken)?.premiumUntil ?: 0L) >= Clock.System.now().epochSeconds
+        _state.update { current ->
+            if (current.token == currentToken) current.copy(isPremium = premium) else current
+        }
     }
 
     fun registerOneSignal(username: String) {
