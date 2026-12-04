@@ -3,12 +3,51 @@
 //
 #include "tun2http.h"
 
-extern JavaVM *jvm;
-extern int pipefds[2];
-extern pthread_t thread_id;
-extern pthread_mutex_t lock;
-
 struct ng_session *ng_session = NULL;
+
+static void notify_native_started(JNIEnv *env, jobject instance) {
+    if (env == NULL || instance == NULL)
+        return;
+
+    jclass cls = (*env)->GetObjectClass(env, instance);
+    if (cls == NULL) {
+        jniCheckException(env);
+        return;
+    }
+
+    jmethodID mid = jniGetMethodID(env, cls, "nativeStarted", "()V");
+    if (mid != NULL) {
+        (*env)->CallVoidMethod(env, instance, mid);
+        jniCheckException(env);
+    }
+
+    (*env)->DeleteLocalRef(env, cls);
+}
+
+static void report_native_exit(JNIEnv *env, jobject instance, const char *reason) {
+    if (env == NULL || instance == NULL)
+        return;
+
+    jclass cls = (*env)->GetObjectClass(env, instance);
+    if (cls == NULL) {
+        jniCheckException(env);
+        return;
+    }
+
+    jmethodID mid = jniGetMethodID(env, cls, "nativeExit", "(Ljava/lang/String;)V");
+    if (mid != NULL) {
+        jstring jreason = (*env)->NewStringUTF(env, reason != NULL ? reason : "native event loop exited");
+        if (jreason != NULL) {
+            (*env)->CallVoidMethod(env, instance, mid, jreason);
+            jniCheckException(env);
+            (*env)->DeleteLocalRef(env, jreason);
+        } else {
+            jniCheckException(env);
+        }
+    }
+
+    (*env)->DeleteLocalRef(env, cls);
+}
 
 void init(const struct arguments *args) {
     ng_session = NULL;
@@ -31,15 +70,24 @@ void clear() {
 
 void *handle_events(void *a) {
     struct arguments *args = (struct arguments *) a;
-    log_android(ANDROID_LOG_WARN, "Start events tun=%d thread %x", args->tun, thread_id);
+    const int tun = args->tun;
+    const pthread_t self = pthread_self();
+    log_android(ANDROID_LOG_WARN, "Start events tun=%d thread %lx", tun, (unsigned long) self);
+
+    JNIEnv *env = NULL;
+    int attached = 0;
+    int epoll_fd = -1;
+    int stopping = 0;
+    const char *exit_reason = NULL;
 
     // Attach to Java
-    JNIEnv *env;
     jint rs = (*jvm)->AttachCurrentThread(jvm, &env, NULL);
-    if (rs != JNI_OK) {
+    if (rs != JNI_OK || env == NULL) {
         log_android(ANDROID_LOG_ERROR, "AttachCurrentThread failed");
-        return NULL;
+        exit_reason = "AttachCurrentThread failed";
+        goto cleanup;
     }
+    attached = 1;
     args->env = env;
 
     // Get max sessions
@@ -57,13 +105,12 @@ void *handle_events(void *a) {
     // Terminate existing sessions not allowed anymore
     check_allowed(args);
 
-    int stopping = 0;
-
     // Open epoll file
-    int epoll_fd = epoll_create(1);
+    epoll_fd = epoll_create(1);
     if (epoll_fd < 0) {
         log_android(ANDROID_LOG_ERROR, "epoll create error %d: %s", errno, strerror(errno));
-        stopping = 1;
+        exit_reason = "epoll_create failed";
+        goto cleanup;
     }
 
     // Monitor stop events
@@ -73,7 +120,8 @@ void *handle_events(void *a) {
     ev_pipe.data.ptr = &ev_pipe;
     if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, pipefds[0], &ev_pipe)) {
         log_android(ANDROID_LOG_ERROR, "epoll add pipe error %d: %s", errno, strerror(errno));
-        stopping = 1;
+        exit_reason = "epoll_ctl pipe failed";
+        goto cleanup;
     }
 
     // Monitor tun events
@@ -81,15 +129,20 @@ void *handle_events(void *a) {
     memset(&ev_tun, 0, sizeof(struct epoll_event));
     ev_tun.events = EPOLLIN | EPOLLERR;
     ev_tun.data.ptr = NULL;
-    if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, args->tun, &ev_tun)) {
+    if (epoll_ctl(epoll_fd, EPOLL_CTL_ADD, tun, &ev_tun)) {
         log_android(ANDROID_LOG_ERROR, "epoll add tun error %d: %s", errno, strerror(errno));
-        stopping = 1;
+        exit_reason = "epoll_ctl tun failed";
+        goto cleanup;
+    }
+
+    if (!stop_requested) {
+        notify_native_started(env, args->instance);
     }
 
     // Loop
     long long last_check = 0;
-    while (!stopping) {
-        log_android(ANDROID_LOG_DEBUG, "Loop thread %x", thread_id);
+    while (!stopping && !stop_requested) {
+        log_android(ANDROID_LOG_DEBUG, "Loop thread %lx", (unsigned long) self);
 
         int recheck = 0;
         int timeout = EPOLL_TIMEOUT;
@@ -185,12 +238,13 @@ void *handle_events(void *a) {
         if (ready < 0) {
             if (errno == EINTR) {
                 log_android(ANDROID_LOG_DEBUG,
-                            "epoll interrupted tun %d thread %x", args->tun, thread_id);
+                            "epoll interrupted tun %d thread %lx", tun, (unsigned long) self);
                 continue;
             } else {
                 log_android(ANDROID_LOG_ERROR,
-                            "epoll tun %d thread %x error %d: %s",
-                            args->tun, thread_id, errno, strerror(errno));
+                            "epoll tun %d thread %lx error %d: %s",
+                            tun, (unsigned long) self, errno, strerror(errno));
+                exit_reason = "epoll_wait error";
                 break;
             }
         }
@@ -204,16 +258,25 @@ void *handle_events(void *a) {
 
             int error = 0;
 
-            for (int i = 0; i < ready; i++) {
+            for (int i = 0; i < ready && !stopping && !stop_requested; i++) {
                 if (ev[i].data.ptr == &ev_pipe) {
                     // Check pipe
                     stopping = 1;
-                    uint8_t buffer[1];
-                    if (read(pipefds[0], buffer, 1) < 0)
+                    uint8_t buffer[16];
+                    ssize_t read_bytes;
+                    do {
+                        read_bytes = read(pipefds[0], buffer, sizeof(buffer));
+                    } while (read_bytes > 0 || (read_bytes < 0 && errno == EINTR));
+                    if (read_bytes < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
                         log_android(ANDROID_LOG_WARN, "Read pipe error %d: %s",
                                     errno, strerror(errno));
-                    else
+                        if (!stop_requested && exit_reason == NULL)
+                            exit_reason = "stop pipe read error";
+                    } else {
                         log_android(ANDROID_LOG_WARN, "Read pipe");
+                        if (!stop_requested && exit_reason == NULL)
+                            exit_reason = "stop pipe closed";
+                    }
                     break;
 
                 } else if (ev[i].data.ptr == NULL) {
@@ -225,12 +288,23 @@ void *handle_events(void *a) {
                                 (ev[i].events & EPOLLERR) != 0,
                                 (ev[i].events & EPOLLHUP) != 0);
 
-                    while (!error && is_readable(args->tun))
-                        if (check_tun(args, &ev[i], epoll_fd, sessions, maxsessions) < 0)
-                            error = 1;
+                    if (ev[i].events & (EPOLLERR | EPOLLHUP)) {
+                        error = 1;
+                        exit_reason = (ev[i].events & EPOLLERR) ? "tun epoll error" : "tun hangup";
+                    } else {
+                        int batch = 0;
+                        while (!error && !stop_requested && batch < MAX_READ_BATCH && is_readable(tun)) {
+                            if (check_tun(args, &ev[i], epoll_fd, sessions, maxsessions) < 0) {
+                                error = 1;
+                                exit_reason = "tun read error";
+                            }
+                            batch++;
+                        }
+                    }
 
                 } else {
                     // Check downstream
+                    struct ng_session *session = (struct ng_session *) ev[i].data.ptr;
                     log_android(ANDROID_LOG_DEBUG,
                                 "epoll ready %d/%d in %d out %d err %d hup %d prot %d sock %d",
                                 i, ready,
@@ -238,17 +312,26 @@ void *handle_events(void *a) {
                                 (ev[i].events & EPOLLOUT) != 0,
                                 (ev[i].events & EPOLLERR) != 0,
                                 (ev[i].events & EPOLLHUP) != 0,
-                                ((struct ng_session *) ev[i].data.ptr)->protocol,
-                                ((struct ng_session *) ev[i].data.ptr)->socket);
+                                session->protocol,
+                                session->socket);
 
-                    struct ng_session *session = (struct ng_session *) ev[i].data.ptr;
                     if (session->protocol == IPPROTO_ICMP ||
                         session->protocol == IPPROTO_ICMPV6)
                         check_icmp_socket(args, &ev[i]);
                     else if (session->protocol == IPPROTO_UDP) {
-                        while (!(ev[i].events & EPOLLERR) && (ev[i].events & EPOLLIN) &&
-                               is_readable(session->socket))
+                        if (ev[i].events & EPOLLERR) {
                             check_udp_socket(args, &ev[i]);
+                        } else {
+                            int batch = 0;
+                            while (!(ev[i].events & EPOLLERR) && (ev[i].events & EPOLLIN) &&
+                                   !stop_requested && batch < MAX_READ_BATCH &&
+                                   session->udp.state == UDP_ACTIVE &&
+                                   session->socket >= 0 &&
+                                   is_readable(session->socket)) {
+                                check_udp_socket(args, &ev[i]);
+                                batch++;
+                            }
+                        }
                     } else if (session->protocol == IPPROTO_TCP)
                         check_tcp_socket(args, &ev[i], epoll_fd);
                 }
@@ -265,23 +348,33 @@ void *handle_events(void *a) {
         }
     }
 
+cleanup:
     // Close epoll file
     if (epoll_fd >= 0 && close(epoll_fd))
         log_android(ANDROID_LOG_ERROR,
                     "epoll close error %d: %s", errno, strerror(errno));
 
-    (*env)->DeleteGlobalRef(env, args->instance);
+    if (attached && env != NULL) {
+        if (!stop_requested) {
+            report_native_exit(
+                    env,
+                    args->instance,
+                    exit_reason != NULL ? exit_reason : "native event loop exited");
+        }
 
-    // Detach from Java
-    rs = (*jvm)->DetachCurrentThread(jvm);
-    if (rs != JNI_OK)
-        log_android(ANDROID_LOG_ERROR, "DetachCurrentThread failed");
+        if (args->instance != NULL)
+            (*env)->DeleteGlobalRef(env, args->instance);
+
+        // Detach from Java
+        rs = (*jvm)->DetachCurrentThread(jvm);
+        if (rs != JNI_OK)
+            log_android(ANDROID_LOG_ERROR, "DetachCurrentThread failed");
+    }
 
     // Cleanup
     free(args);
 
-    log_android(ANDROID_LOG_WARN, "Stopped events tun=%d thread %x", args->tun, thread_id);
-    thread_id = 0;
+    log_android(ANDROID_LOG_WARN, "Stopped events tun=%d thread %lx", tun, (unsigned long) self);
     return NULL;
 }
 

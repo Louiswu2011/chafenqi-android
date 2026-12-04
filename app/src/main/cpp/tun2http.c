@@ -5,13 +5,70 @@
 #include "tun2http.h"
 
 JavaVM *jvm = NULL;
-int pipefds[2];
+int pipefds[2] = {-1, -1};
 pthread_t thread_id = 0;
+int has_thread = 0;
+volatile sig_atomic_t stop_requested = 0;
 pthread_mutex_t lock;
+pthread_mutex_t thread_lock;
+static int lock_initialized = 0;
+static int thread_lock_initialized = 0;
 int loglevel = ANDROID_LOG_WARN;
 
 extern int max_tun_msg;
 extern struct ng_session *ng_session;
+
+static void close_pipes(void) {
+    for (int i = 0; i < 2; i++) {
+        if (pipefds[i] >= 0) {
+            if (close(pipefds[i]))
+                log_android(ANDROID_LOG_ERROR, "Close pipe error %d: %s", errno, strerror(errno));
+            pipefds[i] = -1;
+        }
+    }
+}
+
+static void drain_stop_pipe(void) {
+    if (pipefds[0] < 0)
+        return;
+
+    uint8_t drain_buf[16];
+    for (;;) {
+        ssize_t n = read(pipefds[0], drain_buf, sizeof(drain_buf));
+        if (n > 0)
+            continue;
+        if (n < 0 && errno == EINTR)
+            continue;
+        break;
+    }
+}
+
+static void stop_native_locked(void) {
+    if (!has_thread) {
+        stop_requested = 0;
+        clear();
+        return;
+    }
+
+    pthread_t t = thread_id;
+    stop_requested = 1;
+    log_android(ANDROID_LOG_WARN, "Write pipe thread %lx", (unsigned long) t);
+    if (pipefds[1] >= 0) {
+        if (write(pipefds[1], "x", 1) < 0 && errno != EAGAIN && errno != EWOULDBLOCK)
+            log_android(ANDROID_LOG_WARN, "Write pipe error %d: %s", errno, strerror(errno));
+    }
+
+    log_android(ANDROID_LOG_WARN, "Join thread %lx", (unsigned long) t);
+    int err = pthread_join(t, NULL);
+    if (err != 0)
+        log_android(ANDROID_LOG_WARN, "pthread_join error %d: %s", err, strerror(err));
+
+    clear();
+    has_thread = 0;
+    thread_id = 0;
+    stop_requested = 0;
+    log_android(ANDROID_LOG_WARN, "Stopped thread %lx", (unsigned long) t);
+}
 
 // JNI
 
@@ -55,92 +112,174 @@ Java_com_nltv_chafenqi_updater_ChafenqiProxy_jni_1init(JNIEnv *env, jobject inst
     loglevel = ANDROID_LOG_WARN;
 
     struct arguments args;
+    memset(&args, 0, sizeof(args));
     args.env = env;
     args.instance = instance;
     init(&args);
 
-    if (pthread_mutex_init(&lock, NULL))
-        log_android(ANDROID_LOG_ERROR, "pthread_mutex_init failed");
+    if (!lock_initialized) {
+        if (pthread_mutex_init(&lock, NULL) == 0)
+            lock_initialized = 1;
+        else
+            log_android(ANDROID_LOG_ERROR, "pthread_mutex_init lock failed");
+    }
 
-// Create signal pipe
-    if (pipe(pipefds))
+    if (!thread_lock_initialized) {
+        if (pthread_mutex_init(&thread_lock, NULL) == 0)
+            thread_lock_initialized = 1;
+        else
+            log_android(ANDROID_LOG_ERROR, "pthread_mutex_init thread_lock failed");
+    }
+
+    // Create signal pipe
+    close_pipes();
+    if (pipe(pipefds)) {
         log_android(ANDROID_LOG_ERROR, "Create pipe error %d: %s", errno, strerror(errno));
-    else
+        pipefds[0] = -1;
+        pipefds[1] = -1;
+    } else {
         for (int i = 0; i < 2; i++) {
             int flags = fcntl(pipefds[i], F_GETFL, 0);
-            if (flags < 0 || fcntl(pipefds[i], F_SETFL, flags | O_NONBLOCK) < 0)
+            if (flags < 0 || fcntl(pipefds[i], F_SETFL, flags | O_NONBLOCK) < 0) {
                 log_android(ANDROID_LOG_ERROR, "fcntl pipefds[%d] O_NONBLOCK error %d: %s",
                             i, errno, strerror(errno));
+                close_pipes();
+                break;
+            }
         }
+    }
 }
 
-JNIEXPORT void JNICALL
+JNIEXPORT jboolean JNICALL
 Java_com_nltv_chafenqi_updater_ChafenqiProxy_jni_1start(
         JNIEnv *env, jobject instance, jint tun, jboolean fwd53, jint rcode, jstring proxyIp,
         jint proxyPort) {
-
-    const char *proxy_ip = (*env)->GetStringUTFChars(env, proxyIp, 0);
-
-    max_tun_msg = 0;
-
-// Set blocking
-    int flags = fcntl(tun, F_GETFL, 0);
-    if (flags < 0 || fcntl(tun, F_SETFL, flags & ~O_NONBLOCK) < 0)
-        log_android(ANDROID_LOG_ERROR, "fcntl tun ~O_NONBLOCK error %d: %s",
-                    errno, strerror(errno));
-
-    if (thread_id && pthread_kill(thread_id, 0) == 0)
-        log_android(ANDROID_LOG_ERROR, "Already running thread %x", thread_id);
-    else {
-        jint rs = (*env)->GetJavaVM(env, &jvm);
-        if (rs != JNI_OK)
-            log_android(ANDROID_LOG_ERROR, "GetJavaVM failed");
-
-// Get arguments
-        struct arguments *args = malloc(sizeof(struct arguments));
-// args->env = will be set in thread
-        args->instance = (*env)->NewGlobalRef(env, instance);
-        args->tun = tun;
-        args->fwd53 = fwd53;
-        args->rcode = rcode;
-        strcpy(args->proxyIp, proxy_ip);
-        args->proxyPort = proxyPort;
-
-
-// Start native thread
-        int err = pthread_create(&thread_id, NULL, handle_events, (void *) args);
-        if (err == 0)
-            log_android(ANDROID_LOG_WARN, "Started thread %x", thread_id);
-        else
-            log_android(ANDROID_LOG_ERROR, "pthread_create error %d: %s", err, strerror(err));
-
-
+    if (!lock_initialized || !thread_lock_initialized) {
+        log_android(ANDROID_LOG_ERROR, "jni_start called before jni_init");
+        return JNI_FALSE;
     }
 
+    if (proxyIp == NULL) {
+        log_android(ANDROID_LOG_ERROR, "jni_start proxyIp is NULL");
+        return JNI_FALSE;
+    }
+
+    if (tun < 0) {
+        log_android(ANDROID_LOG_ERROR, "jni_start invalid tun fd %d", tun);
+        return JNI_FALSE;
+    }
+
+    const char *proxy_ip = (*env)->GetStringUTFChars(env, proxyIp, NULL);
+    if (proxy_ip == NULL) {
+        log_android(ANDROID_LOG_ERROR, "GetStringUTFChars failed");
+        return JNI_FALSE;
+    }
+
+    if (pthread_mutex_lock(&thread_lock)) {
+        log_android(ANDROID_LOG_ERROR, "pthread_mutex_lock thread_lock failed");
+        (*env)->ReleaseStringUTFChars(env, proxyIp, proxy_ip);
+        return JNI_FALSE;
+    }
+
+    jboolean started = JNI_FALSE;
+    struct arguments *args = NULL;
+
+    if (has_thread) {
+        log_android(ANDROID_LOG_ERROR, "Already running thread %lx", (unsigned long) thread_id);
+        goto cleanup;
+    }
+
+    if (pipefds[0] < 0 || pipefds[1] < 0) {
+        log_android(ANDROID_LOG_ERROR, "Invalid signal pipe %d/%d", pipefds[0], pipefds[1]);
+        goto cleanup;
+    }
+
+    jint rs = (*env)->GetJavaVM(env, &jvm);
+    if (rs != JNI_OK || jvm == NULL) {
+        log_android(ANDROID_LOG_ERROR, "GetJavaVM failed");
+        goto cleanup;
+    }
+
+    // Set non-blocking so TUN reads/writes cannot stall shutdown under backpressure
+    int flags = fcntl(tun, F_GETFL, 0);
+    if (flags < 0 || fcntl(tun, F_SETFL, flags | O_NONBLOCK) < 0)
+        log_android(ANDROID_LOG_ERROR, "fcntl tun O_NONBLOCK error %d: %s",
+                    errno, strerror(errno));
+
+    // Get arguments
+    args = malloc(sizeof(struct arguments));
+    if (args == NULL) {
+        log_android(ANDROID_LOG_ERROR, "malloc arguments failed");
+        goto cleanup;
+    }
+    memset(args, 0, sizeof(struct arguments));
+
+    args->instance = (*env)->NewGlobalRef(env, instance);
+    if (args->instance == NULL) {
+        log_android(ANDROID_LOG_ERROR, "NewGlobalRef failed");
+        goto cleanup;
+    }
+
+    args->tun = tun;
+    args->fwd53 = fwd53;
+    args->rcode = rcode;
+    snprintf(args->proxyIp, sizeof(args->proxyIp), "%s", proxy_ip);
+    args->proxyPort = proxyPort;
+
     (*env)->ReleaseStringUTFChars(env, proxyIp, proxy_ip);
+    proxy_ip = NULL;
+
+    drain_stop_pipe();
+    max_tun_msg = 0;
+    stop_requested = 0;
+
+    // Start native thread
+    pthread_t new_thread = 0;
+    int err = pthread_create(&new_thread, NULL, handle_events, (void *) args);
+    if (err == 0) {
+        thread_id = new_thread;
+        has_thread = 1;
+        started = JNI_TRUE;
+        args = NULL;
+        log_android(ANDROID_LOG_WARN, "Started thread %lx", (unsigned long) thread_id);
+    } else {
+        log_android(ANDROID_LOG_ERROR, "pthread_create error %d: %s", err, strerror(err));
+    }
+
+cleanup:
+    if (proxy_ip != NULL)
+        (*env)->ReleaseStringUTFChars(env, proxyIp, proxy_ip);
+    if (args != NULL) {
+        if (args->instance != NULL)
+            (*env)->DeleteGlobalRef(env, args->instance);
+        free(args);
+    }
+    pthread_mutex_unlock(&thread_lock);
+    return started;
 }
 
 JNIEXPORT void JNICALL
 Java_com_nltv_chafenqi_updater_ChafenqiProxy_jni_1stop(
         JNIEnv *env, jobject instance, jint tun) {
-    pthread_t t = thread_id;
-    log_android(ANDROID_LOG_WARN, "Stop tun %d  thread %x", tun, t);
-    if (t && pthread_kill(t, 0) == 0) {
-        log_android(ANDROID_LOG_WARN, "Write pipe thread %x", t);
-        if (write(pipefds[1], "x", 1) < 0)
-            log_android(ANDROID_LOG_WARN, "Write pipe error %d: %s", errno, strerror(errno));
-        else {
-            log_android(ANDROID_LOG_WARN, "Join thread %x", t);
-            int err = pthread_join(t, NULL);
-            if (err != 0)
-                log_android(ANDROID_LOG_WARN, "pthread_join error %d: %s", err, strerror(err));
-        }
+    if (!thread_lock_initialized) {
+        log_android(ANDROID_LOG_WARN, "jni_stop called without initialized thread_lock");
+        return;
+    }
 
-        clear();
+    if (pthread_mutex_lock(&thread_lock)) {
+        log_android(ANDROID_LOG_ERROR, "pthread_mutex_lock thread_lock failed");
+        return;
+    }
 
-        log_android(ANDROID_LOG_WARN, "Stopped thread %x", t);
-    } else
-        log_android(ANDROID_LOG_WARN, "Not running thread %x", t);
+    log_android(ANDROID_LOG_WARN, "Stop tun %d has_thread %d thread %lx",
+                tun, has_thread, (unsigned long) thread_id);
+    if (has_thread) {
+        stop_native_locked();
+    } else {
+        log_android(ANDROID_LOG_WARN, "Not running thread");
+    }
+
+    pthread_mutex_unlock(&thread_lock);
 }
 
 JNIEXPORT jint JNICALL
@@ -153,14 +292,27 @@ JNIEXPORT void JNICALL
 Java_com_nltv_chafenqi_updater_ChafenqiProxy_jni_1done(JNIEnv *env, jobject instance) {
     log_android(ANDROID_LOG_INFO, "Done");
 
-    clear();
+    if (thread_lock_initialized) {
+        if (pthread_mutex_lock(&thread_lock) == 0) {
+            stop_native_locked();
+            pthread_mutex_unlock(&thread_lock);
+        } else {
+            stop_native_locked();
+        }
+        if (pthread_mutex_destroy(&thread_lock))
+            log_android(ANDROID_LOG_ERROR, "pthread_mutex_destroy thread_lock failed");
+        thread_lock_initialized = 0;
+    } else {
+        stop_native_locked();
+    }
 
-    if (pthread_mutex_destroy(&lock))
-        log_android(ANDROID_LOG_ERROR, "pthread_mutex_destroy failed");
+    if (lock_initialized) {
+        if (pthread_mutex_destroy(&lock))
+            log_android(ANDROID_LOG_ERROR, "pthread_mutex_destroy lock failed");
+        lock_initialized = 0;
+    }
 
-    for (int i = 0; i < 2; i++)
-        if (close(pipefds[i]))
-            log_android(ANDROID_LOG_ERROR, "Close pipe error %d: %s", errno, strerror(errno));
+    close_pipes();
 }
 
 // JNI Util
