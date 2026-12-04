@@ -21,16 +21,19 @@ import com.nltv.chafenqi.model.user.maimai.UserMaimaiPlayerInfoEntry
 import com.nltv.chafenqi.model.user.maimai.UserMaimaiRecentScoreEntry
 import com.nltv.chafenqi.networking.CFQServer
 import com.nltv.chafenqi.storage.user.CFQUser
+import com.nltv.chafenqi.storage.user.UserSnapshot
 import com.nltv.chafenqi.storage.user.buildChunithmSnapshot
 import com.nltv.chafenqi.storage.user.buildMaimaiSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
 class CFQUserStateViewModel : ViewModel() {
     val user = CFQUser.getInstance()
+    val userState: StateFlow<UserSnapshot> = user.state
     var isLoggedIn by mutableStateOf(false)
     var isRefreshing by mutableStateOf(false)
 
@@ -46,8 +49,10 @@ class CFQUserStateViewModel : ViewModel() {
      */
     suspend fun loadMaimaiData(context: Context) {
         val tag = "Login.User.MaimaiData"
-        val token = user.token
-        val maimai = user.maimai
+        val currentSnapshot = user.state.value
+        val token = currentSnapshot.token
+        val isPremium = currentSnapshot.isPremium
+        val existingExtra = if (!currentSnapshot.maimai.isExtraEmpty) currentSnapshot.maimai.extra else null
         val is24Hour = DateFormat.is24HourFormat(context)
         val repo = ChafenqiApplication.getRepository()
 
@@ -66,8 +71,8 @@ class CFQUserStateViewModel : ViewModel() {
                     .sortedByDescending { it.timestamp }
                 Log.i(tag, "Loaded user maimai basic data.")
 
-                var extra: UserMaimaiExtraInfo? = if (!maimai.isExtraEmpty) maimai.extra else null
-                if (user.isPremium) {
+                var extra: UserMaimaiExtraInfo? = existingExtra
+                if (isPremium) {
                     try {
                         extra = CFQServer.decoder.decodeFromString<UserMaimaiExtraInfo>(CFQServer.apiMaimai("extra", token))
                     } catch (e: CancellationException) {
@@ -99,14 +104,16 @@ class CFQUserStateViewModel : ViewModel() {
         }
 
         if (snapshot != null) {
-            withContext(Dispatchers.Main.immediate) { maimai.apply(snapshot) }
+            withContext(Dispatchers.Main.immediate) { user.applyMaimaiIfTokenMatches(token, snapshot) }
         }
     }
 
     suspend fun loadChunithmData(context: Context) {
         val tag = "Login.User.ChunithmData"
-        val token = user.token
-        val chunithm = user.chunithm
+        val currentSnapshot = user.state.value
+        val token = currentSnapshot.token
+        val isPremium = currentSnapshot.isPremium
+        val existingExtra = if (!currentSnapshot.chunithm.isExtraEmpty) currentSnapshot.chunithm.extra else null
         val is24Hour = DateFormat.is24HourFormat(context)
         val repo = ChafenqiApplication.getRepository()
 
@@ -127,8 +134,8 @@ class CFQUserStateViewModel : ViewModel() {
                 val rating: UserChunithmRatingList = CFQServer.decoder.decodeFromString(strings[3])
                 Log.i(tag, "Loaded user chunithm basic data.")
 
-                var extra: UserChunithmExtraInfo? = if (!chunithm.isExtraEmpty) chunithm.extra else null
-                if (user.isPremium) {
+                var extra: UserChunithmExtraInfo? = existingExtra
+                if (isPremium) {
                     try {
                         extra = CFQServer.decoder.decodeFromString<UserChunithmExtraInfo>(CFQServer.apiChunithm("extra", token))
                         Log.i(tag, "Loaded user chunithm premium data.")
@@ -161,7 +168,7 @@ class CFQUserStateViewModel : ViewModel() {
         }
 
         if (snapshot != null) {
-            withContext(Dispatchers.Main.immediate) { chunithm.apply(snapshot) }
+            withContext(Dispatchers.Main.immediate) { user.applyChunithmIfTokenMatches(token, snapshot) }
         }
     }
 }
