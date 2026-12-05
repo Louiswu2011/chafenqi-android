@@ -1,6 +1,7 @@
 package com.nltv.chafenqi.networking
 
 import android.util.Log
+import com.nltv.chafenqi.BuildConfig
 import com.nltv.chafenqi.extension.toGameTypeString
 import com.nltv.chafenqi.model.team.TeamBasicInfo
 import com.nltv.chafenqi.model.team.TeamBulletinBoardEntry
@@ -75,10 +76,12 @@ object CFQTeamServer {
             }
         }
 
-        Log.d("CFQTeamServer", "Response from ${method.value} $url:")
-        Log.d("CFQTeamServer", "Response status: ${response.status}")
-        Log.d("CFQTeamServer", "Response headers: ${response.headers}")
-        Log.d("CFQTeamServer", "Response body: ${response.bodyAsText().take(50)}")
+        if (BuildConfig.DEBUG) {
+            Log.d("CFQTeamServer", "Response from ${method.value} $url:")
+            Log.d("CFQTeamServer", "Response status: ${response.status}")
+            Log.d("CFQTeamServer", "Response headers: ${response.headers}")
+            Log.d("CFQTeamServer", "Response body: ${response.bodyAsText().take(50)}")
+        }
 
         return response
     }

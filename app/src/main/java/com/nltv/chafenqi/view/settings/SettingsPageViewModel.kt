@@ -10,8 +10,6 @@ import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.annotation.ExperimentalCoilApi
@@ -20,9 +18,12 @@ import com.nltv.chafenqi.BuildConfig
 import com.nltv.chafenqi.R
 import com.nltv.chafenqi.cacheStore
 import com.nltv.chafenqi.networking.CFQServer
+import com.nltv.chafenqi.networking.InvalidTokenException
 import com.nltv.chafenqi.ChafenqiApplication
+import com.nltv.chafenqi.storage.user.AuthCacheStore
 import com.nltv.chafenqi.storage.user.CFQUser
 import com.nltv.chafenqi.tile.UpdaterTileService
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -121,7 +122,13 @@ class SettingsPageViewModel : ViewModel() {
     @OptIn(FormatStringsInDatetimeFormats::class, ExperimentalTime::class)
     fun updateUserPremiumTime() {
         viewModelScope.launch {
-            val time = CFQServer.apiCheckPremiumTime(user.token)
+            val time = try {
+                CFQServer.apiCheckPremiumTime(user.token)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: InvalidTokenException) {
+                return@launch
+            }
             val nowInstant = Clock.System.now()
             val premiumInstant = Instant.fromEpochSeconds(time)
             val dateString = premiumInstant
@@ -142,22 +149,16 @@ class SettingsPageViewModel : ViewModel() {
         }
     }
 
-    suspend fun clearCachedCredentials(context: Context): Boolean {
-        val store = context.cacheStore
-        val tokenKey = stringPreferencesKey("cachedToken")
-        val usernameKey = stringPreferencesKey("cachedUsername")
-
-        return try {
-            store.edit {
-                it[tokenKey] = ""
-                it[usernameKey] = ""
-            }
+    suspend fun clearCachedCredentials(context: Context): Boolean =
+        try {
+            AuthCacheStore.clear(context.cacheStore)
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e("SettingsPageViewModel", "Failed to save credentials to cache.")
+            Log.e("SettingsPageViewModel", "Failed to clear credentials from cache.")
             false
         }
-    }
 
     fun clearCoilCache(context: Context) {
         val imageLoader = context.imageLoader

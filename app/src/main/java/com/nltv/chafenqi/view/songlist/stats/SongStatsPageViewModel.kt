@@ -106,8 +106,7 @@ class SongStatsPageViewModel : ViewModel() {
             method = "GET",
             path = "api/user/$game/$endpoint",
             queries = queries,
-            token = token,
-            shouldHandleErrorCode = false
+            token = token
         )
         if (!response.status.isSuccess()) {
             throw IOException("$game/$endpoint returned ${response.status.value}")

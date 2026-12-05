@@ -87,7 +87,7 @@ fun LoginPage() {
         if (token.isEmpty() || username.isEmpty()) {
             return@LaunchedEffect
         }
-        Log.i("Login", "Cached username: $username, token: $token")
+        Log.i("Login", "Cached username: $username")
 
         model.login(
             token,

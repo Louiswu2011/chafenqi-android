@@ -14,8 +14,7 @@ internal suspend inline fun <reified T> fetchTotalLeaderboard(
     val response = CFQServer.fetchFromServer(
         method = "GET",
         path = "api/user/$game/leaderboard/$board",
-        token = token,
-        shouldHandleErrorCode = false
+        token = token
     )
     if (!response.status.isSuccess()) {
         throw IOException("Leaderboard request failed with status ${response.status.value}")

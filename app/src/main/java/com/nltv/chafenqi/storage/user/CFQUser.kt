@@ -12,6 +12,7 @@ import com.nltv.chafenqi.model.user.maimai.UserMaimaiExtraInfo
 import com.nltv.chafenqi.model.user.maimai.UserMaimaiPlayerInfoEntry
 import com.nltv.chafenqi.model.user.maimai.UserMaimaiRecentScoreEntry
 import com.nltv.chafenqi.networking.CFQServer
+import com.nltv.chafenqi.networking.InvalidTokenException
 import com.nltv.chafenqi.storage.log.ChunithmLogData
 import com.nltv.chafenqi.storage.log.MaimaiLogData
 import com.onesignal.OneSignal
@@ -250,24 +251,52 @@ class CFQUser {
     }
 
     @OptIn(ExperimentalTime::class)
-    suspend fun createProfile(authToken: String, username: String) {
+    suspend fun createProfile(
+        authToken: String,
+        username: String,
+        cachedIsPremium: Boolean = false,
+        onPremiumStatusResolved: (suspend (Boolean) -> Unit)? = null,
+    ) {
         _state.update { it.copy(token = authToken, username = username) }
 
-        val userInfo = CFQServer.apiUserInfo(authToken)
-        val premium = (userInfo?.premiumUntil ?: 0L) >= Clock.System.now().epochSeconds
-        val id = userInfo?.id ?: -1L
-
-        _state.update { current ->
-            if (current.token == authToken) {
-                current.copy(isPremium = premium, userId = id)
+        try {
+            val userInfo = CFQServer.apiUserInfo(authToken)
+            val effectivePremium: Boolean
+            if (userInfo != null) {
+                val premium = userInfo.premiumUntil >= Clock.System.now().epochSeconds
+                val id = userInfo.id
+                var updatedCurrent = false
+                _state.update { current ->
+                    if (current.token == authToken) {
+                        updatedCurrent = true
+                        current.copy(isPremium = premium, userId = id)
+                    } else {
+                        updatedCurrent = false
+                        current
+                    }
+                }
+                if (updatedCurrent) {
+                    onPremiumStatusResolved?.invoke(premium)
+                }
+                effectivePremium = premium
             } else {
-                current
+                _state.update { current ->
+                    if (current.token == authToken) {
+                        current.copy(isPremium = cachedIsPremium, userId = -1L)
+                    } else {
+                        current
+                    }
+                }
+                effectivePremium = cachedIsPremium
             }
+
+            this.remoteOptions.sync(authToken)
+
+            Log.i(tag, "User is${if (effectivePremium) "" else " not"} premium")
+        } catch (e: InvalidTokenException) {
+            clearProfile()
+            throw e
         }
-
-        this.remoteOptions.sync(authToken)
-
-        Log.i(tag, "User is${if (premium) "" else " not"} premium")
     }
 
     fun clearProfile() {
@@ -280,7 +309,8 @@ class CFQUser {
     @OptIn(ExperimentalTime::class)
     suspend fun refreshPremiumStatus() {
         val currentToken = _state.value.token
-        val premium = (CFQServer.apiUserInfo(currentToken)?.premiumUntil ?: 0L) >= Clock.System.now().epochSeconds
+        val userInfo = CFQServer.apiUserInfo(currentToken) ?: return
+        val premium = userInfo.premiumUntil >= Clock.System.now().epochSeconds
         _state.update { current ->
             if (current.token == currentToken) current.copy(isPremium = premium) else current
         }
