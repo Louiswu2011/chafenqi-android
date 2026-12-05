@@ -8,8 +8,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.navigation.NavController
@@ -30,6 +28,7 @@ import com.nltv.chafenqi.model.user.maimai.UserMaimaiBestScoreEntry
 import com.nltv.chafenqi.networking.CFQServer
 import com.nltv.chafenqi.networking.CFQTeamServer
 import com.nltv.chafenqi.ChafenqiApplication
+import com.nltv.chafenqi.storage.user.AuthCacheStore
 import com.nltv.chafenqi.storage.user.CFQUser
 import com.nltv.chafenqi.storage.user.ChunithmRecentLineup
 import com.nltv.chafenqi.storage.user.MaimaiRecentLineup
@@ -428,22 +427,21 @@ class HomePageViewModel private constructor(
         job.start()
     }
 
-    suspend fun saveCredentialsToCache(context: Context): Boolean {
-        val store = context.cacheStore
-        val tokenKey = stringPreferencesKey("cachedToken")
-        val usernameKey = stringPreferencesKey("cachedUsername")
-
-        return try {
-            store.edit {
-                it[tokenKey] = user.token
-                it[usernameKey] = user.username
-            }
+    suspend fun saveCredentialsToCache(context: Context): Boolean =
+        try {
+            AuthCacheStore.saveCredentials(
+                store = context.cacheStore,
+                token = user.token,
+                username = user.username,
+                isPremium = user.isPremium,
+            )
             true
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(tag, "Failed to save credentials to cache.")
             false
         }
-    }
 
     fun navigateToMusicEntry(bestEntry: UserMaimaiBestScoreEntry, navController: NavController) {
         if (ChafenqiApplication.getRepository().maimaiMusicList.value.isEmpty()) return

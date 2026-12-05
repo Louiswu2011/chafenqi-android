@@ -1,6 +1,7 @@
 package com.nltv.chafenqi.networking
 
 import android.util.Log
+import com.nltv.chafenqi.BuildConfig
 import com.nltv.chafenqi.data.GameMusicStat
 import com.nltv.chafenqi.data.Comment
 import com.nltv.chafenqi.data.VersionData
@@ -34,6 +35,7 @@ import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlin.time.Clock
 import kotlinx.serialization.json.Json
@@ -83,13 +85,25 @@ class CFQServer {
                 }
             }
 
+        internal suspend fun logResponseDetailsIfDebug(
+            path: String,
+            response: HttpResponse,
+            isDebug: Boolean = BuildConfig.DEBUG,
+            logLine: (String) -> Unit = { line -> Log.d("CFQServer", line) },
+        ) {
+            if (!isDebug) return
+            logLine("Response from $path:")
+            logLine("Response status: ${response.status}")
+            logLine("Response headers: ${response.headers}")
+            logLine("Response body: ${response.bodyAsText().take(50)}")
+        }
+
         suspend fun fetchFromServer(
             method: String,
             path: String,
             payload: HashMap<String, Any>? = null,
             queries: Map<String, String>? = null,
             token: String? = null,
-            shouldHandleErrorCode: Boolean = true,
         ): HttpResponse {
             try {
                 val response: HttpResponse
@@ -146,12 +160,16 @@ class CFQServer {
                     }
                 }
 
-                Log.d("CFQServer", "Response from $path:")
-                Log.d("CFQServer", "Response status: ${response.status}")
-                Log.d("CFQServer", "Response headers: ${response.headers}")
-                Log.d("CFQServer", "Response body: ${response.bodyAsText().take(50)}")
+                if (BuildConfig.DEBUG) {
+                    logResponseDetailsIfDebug(path = path, response = response)
+                }
+                if (response.status == HttpStatusCode.Unauthorized) {
+                    throw InvalidTokenException()
+                }
                 return response
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: InvalidTokenException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch from server, error: $e")
@@ -180,15 +198,19 @@ class CFQServer {
             password: String,
         ): Pair<HttpStatusCode, String> {
             val response =
-                fetchFromServer(
-                    "POST",
-                    "api/auth/login",
-                    payload =
-                        hashMapOf(
-                            "username" to username,
-                            "password" to password,
-                        ),
-                )
+                try {
+                    fetchFromServer(
+                        "POST",
+                        "api/auth/login",
+                        payload =
+                            hashMapOf(
+                                "username" to username,
+                                "password" to password,
+                            ),
+                    )
+                } catch (_: InvalidTokenException) {
+                    return HttpStatusCode.Unauthorized to ""
+                }
 
             val body = response.bodyAsText()
             Log.i("CFQServer", "Auth Login response: ${response.status.value}")
@@ -249,9 +271,15 @@ class CFQServer {
                         "api/user/info",
                         token = token,
                     )
+                if (!response.status.isSuccess()) {
+                    Log.e("CFQServer", "Failed to get user info, status: ${response.status}")
+                    return null
+                }
 
                 return decoder.decodeFromString<UserInfo>(response.bodyAsText())
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: InvalidTokenException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to get user info, error: $e")
@@ -263,6 +291,8 @@ class CFQServer {
             try {
                 apiUserInfo(token)?.premiumUntil ?: 0L
             } catch (e: CancellationException) {
+                throw e
+            } catch (e: InvalidTokenException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to get premium time: ${e.localizedMessage}")
@@ -632,7 +662,6 @@ class CFQServer {
                         "GET",
                         "api/user/upload-status",
                         token = authToken,
-                        shouldHandleErrorCode = false,
                     )
                 val status = decoder.decodeFromString<UserUploadStatus>(response.bodyAsText())
                 return when (gameType) {
@@ -658,7 +687,6 @@ class CFQServer {
                         "api/user/has-cache",
                         queries = mapOf("dest" to gameType.toString()),
                         token = authToken,
-                        shouldHandleErrorCode = false,
                     )
                 return response.bodyAsText().toBoolean()
             } catch (e: CancellationException) {
@@ -847,7 +875,6 @@ class CFQServer {
                                 "levelIndex" to difficulty.toString(),
                                 "type" to type
                             ),
-                        shouldHandleErrorCode = false,
                         token = authToken
                     )
                 Json.decodeFromString<GameMusicStat>(response.bodyAsText())
@@ -884,7 +911,6 @@ class CFQServer {
                                 "level_index" to difficulty.toString(),
                             ),
                         token = authToken,
-                        shouldHandleErrorCode = false,
                     )
                 Json.decodeFromString<MaimaiDiffLeaderboard>(response.bodyAsText())
             } catch (e: CancellationException) {
@@ -918,7 +944,6 @@ class CFQServer {
                                 "level_index" to difficulty.toString(),
                             ),
                         token = authToken,
-                        shouldHandleErrorCode = false,
                     )
                 Json.decodeFromString<ChunithmDiffLeaderboard>(response.bodyAsText())
             } catch (e: CancellationException) {
@@ -969,7 +994,6 @@ class CFQServer {
                         "GET",
                         "api/user/$gameName/leaderboard/$typeString",
                         token = authToken,
-                        shouldHandleErrorCode = false,
                     )
                 Json.decodeFromString<List<T>>(response.bodyAsText())
             } catch (e: CancellationException) {
@@ -1082,17 +1106,6 @@ class CFQServer {
             } catch (e: Exception) {
                 Log.e("CFQServer", "Failed to fetch chart list: ${e.localizedMessage}")
                 return emptyList()
-            }
-        }
-
-        private fun handleErrorCode(errorCode: String) {
-            when (errorCode) {
-                "MISMATCH" -> throw CredentialsMismatchException()
-                "INVALID" -> throw InvalidTokenException()
-                "NOT FOUND" -> throw UserNotFoundException()
-                "EMPTY" -> throw EmptyUserDataException()
-                "NOT UNIQUE" -> throw UsernameOccupiedException()
-                else -> throw CFQServerSideException(errorCode = errorCode)
             }
         }
     }

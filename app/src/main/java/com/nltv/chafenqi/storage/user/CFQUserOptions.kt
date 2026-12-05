@@ -2,6 +2,8 @@ package com.nltv.chafenqi.storage.user
 
 import android.util.Log
 import com.nltv.chafenqi.networking.CFQServer
+import com.nltv.chafenqi.networking.InvalidTokenException
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
@@ -28,57 +30,82 @@ class CFQUserOptions() {
         get() = _chunithmFavorites.value.raw
         set(value) { _chunithmFavorites.value = FavoriteSongIds(value) }
 
+    private inline fun <T> runOptionCall(
+        onFailure: (Exception) -> T,
+        block: () -> T,
+    ): T =
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: InvalidTokenException) {
+            throw e
+        } catch (e: Exception) {
+            onFailure(e)
+        }
+
     suspend fun sync(authToken: String) {
         this.authToken = authToken
 
-        fishToken = try {
+        fishToken = runOptionCall(
+            onFailure = {
+                Log.i(tag, "User did not bind fish account.")
+                ""
+            },
+        ) {
             CFQServer.fishFetchToken(authToken)
-        } catch (e: Exception) {
-            Log.i(tag, "User did not bind fish account.")
-            ""
-        }.also { Log.i(tag, "Fetched user fish token: $fishToken") }
+        }.also { Log.i(tag, "Fetched user fish token: $it") }
 
-        forwardToFish = try {
+        forwardToFish = runOptionCall(
+            onFailure = {
+                Log.i(tag, "User fish forward option failed to load, fallback to false")
+                false
+            },
+        ) {
             CFQServer.apiFetchUserOption(authToken, "forwarding_fish", "boolean").toBoolean()
-        } catch (e: Exception) {
-            Log.i(tag, "User fish forward option failed to load, fallback to false")
-            false
-        }.also { Log.i(tag, "Fetched user fish forward option: $forwardToFish") }
+        }.also { Log.i(tag, "Fetched user fish forward option: $it") }
 
-        forwardToFish = try {
+        forwardToFish = runOptionCall(
+            onFailure = {
+                Log.i(tag, "User lxns forward option failed to load, fallback to false")
+                false
+            },
+        ) {
             CFQServer.apiFetchUserOption(authToken, "forwarding_lxns", "boolean").toBoolean()
-        } catch (e: Exception) {
-            Log.i(tag, "User lxns forward option failed to load, fallback to false")
-            false
         }.also { Log.i(tag, "Fetched user lxns forward option: $forwardToLxns") }
 
-        rateLimiting = try {
+        rateLimiting = runOptionCall(
+            onFailure = {
+                Log.i(tag, "User rate limiting option failed to load, fallback to false")
+                false
+            },
+        ) {
             CFQServer.apiFetchUserOption(authToken, "rate_limiting", "boolean").toBoolean()
-        } catch (e: Exception) {
-            Log.i(tag, "User rate limiting option failed to load, fallback to false")
-            false
-        }.also { Log.i(tag, "Fetched user rate limiting option: $rateLimiting") }
+        }.also { Log.i(tag, "Fetched user rate limiting option: $it") }
 
-        bindQQ = try {
+        bindQQ = runOptionCall(
+            onFailure = {
+                Log.i(tag, "User did not bind qq.")
+                ""
+            },
+        ) {
             CFQServer.apiFetchUserCurrentQQ(authToken)
-        } catch (e: Exception) {
-            Log.i(tag, "User did not bind qq.")
-            ""
-        }.also { Log.i(tag, "Fetched user bind qq: $bindQQ") }
+        }.also { Log.i(tag, "Fetched user bind qq: $it") }
 
         maimaiFavList = fetchFavMusic(1)
 
         chunithmFavList = fetchFavMusic(0)
     }
 
-    private suspend fun fetchFavMusic(gameType: Int): String {
-        return try {
+    private suspend fun fetchFavMusic(gameType: Int): String =
+        runOptionCall(
+            onFailure = {
+                Log.i(tag, "User Fav list failed to fetch.")
+                ""
+            },
+        ) {
             CFQServer.apiFetchFavMusic(authToken, gameType) ?: throw IllegalStateException("Fav list is null.")
-        } catch (e: Exception) {
-            Log.i(tag, "User Fav list failed to fetch.")
-            ""
         }.also { Log.i(tag, "Fetched user $gameType Fav list: $it") }
-    }
 }
 
 internal data class FavoriteSongIds(val raw: String) {

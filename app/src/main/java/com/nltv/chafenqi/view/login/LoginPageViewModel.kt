@@ -9,7 +9,6 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.perf.metrics.AddTrace
@@ -21,18 +20,52 @@ import com.nltv.chafenqi.cacheStore
 import com.nltv.chafenqi.networking.CFQServer
 import com.nltv.chafenqi.networking.CFQServerSideException
 import com.nltv.chafenqi.networking.CredentialsMismatchException
+import com.nltv.chafenqi.networking.InvalidTokenException
 import com.nltv.chafenqi.networking.UserNotFoundException
 import com.nltv.chafenqi.ChafenqiApplication
-import com.nltv.chafenqi.storage.repository.SongListRepository
+import com.nltv.chafenqi.storage.user.AuthCacheStore
 import com.nltv.chafenqi.storage.user.CFQUser
 import io.ktor.http.HttpStatusCode
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.net.ConnectException
+
+internal sealed interface LoginResponseOutcome {
+    data class Success(val token: String) : LoginResponseOutcome
+    data class Failure(val message: String) : LoginResponseOutcome
+}
+
+internal fun classifyLoginResponse(
+    status: HttpStatusCode,
+    body: String,
+): LoginResponseOutcome =
+    when {
+        status == HttpStatusCode.OK && body.isNotEmpty() -> {
+            LoginResponseOutcome.Success(body)
+        }
+        status == HttpStatusCode.OK -> {
+            LoginResponseOutcome.Failure("未知错误，请重试")
+        }
+        (status == HttpStatusCode.BadRequest && body == "MISMATCH") ||
+            status == HttpStatusCode.Unauthorized -> {
+            LoginResponseOutcome.Failure("用户名或密码错误，请重试")
+        }
+        status == HttpStatusCode.BadRequest -> {
+            LoginResponseOutcome.Failure("请求参数错误，请重试")
+        }
+        status == HttpStatusCode.TooManyRequests -> {
+            LoginResponseOutcome.Failure("请求过于频繁，请稍后再试")
+        }
+        status.value in 500..599 -> {
+            LoginResponseOutcome.Failure("服务器出错，请稍后再试")
+        }
+        else -> {
+            LoginResponseOutcome.Failure("登录失败（${status.value}），请重试")
+        }
+    }
 
 class LoginPageViewModel : ViewModel() {
     data class LoginUiState(
@@ -56,28 +89,62 @@ class LoginPageViewModel : ViewModel() {
         snackbarHostState: SnackbarHostState,
         loadFromCache: Boolean = true
     ) {
+        viewModelScope.launch {
+            performCachedLogin(
+                token = token,
+                username = username,
+                readCachedPremium = { AuthCacheStore.read(context.cacheStore).isPremium },
+                onPremiumResolved = { premium -> saveCachedPremium(context, premium) },
+                clearCache = { clearCachedCredentials(context) },
+                loadUserData = {
+                    loadPostLoginData(context, shouldValidate, userState)
+                },
+                setLoggedIn = { userState.isLoggedIn = it },
+                showExpiredMessage = { message -> snackbarHostState.showSnackbar(message) },
+                onOtherException = { error -> loginExceptionHandler(context, snackbarHostState, error) },
+            )
+        }
+    }
+
+    internal suspend fun performCachedLogin(
+        token: String,
+        username: String,
+        readCachedPremium: suspend () -> Boolean,
+        onPremiumResolved: suspend (Boolean) -> Unit,
+        clearCache: suspend () -> Unit,
+        loadUserData: suspend () -> Unit,
+        setLoggedIn: (Boolean) -> Unit,
+        showExpiredMessage: suspend (String) -> Unit,
+        onOtherException: suspend (Exception) -> Unit,
+    ) {
         updateLoginState(UIState.Loading)
         updateLoginPromptText("登陆中...")
 
-        viewModelScope.launch {
-            try {
-                user.createProfile(token, username)
+        try {
+            val cachedIsPremium = readCachedPremium()
+            user.createProfile(
+                authToken = token,
+                username = username,
+                cachedIsPremium = cachedIsPremium,
+                onPremiumStatusResolved = onPremiumResolved,
+            )
 
-                loadPersistentStorage(context, shouldValidate)
+            loadUserData()
 
-                updateLoginPromptText("加载舞萌DX数据...")
-                userState.loadMaimaiData(context)
-
-                updateLoginPromptText("加载中二节奏数据...")
-                userState.loadChunithmData(context)
-
-                updateLoginState(UIState.Pending)
-                userState.isLoggedIn = true
-            } catch (e: Exception) {
-                loginExceptionHandler(context, snackbarHostState, e)
-            }
+            updateLoginState(UIState.Pending)
+            setLoggedIn(true)
+        } catch (e: CancellationException) {
+            updateLoginState(UIState.Pending)
+            throw e
+        } catch (_: InvalidTokenException) {
+            clearCache()
+            user.clearProfile()
+            setLoggedIn(false)
+            updateLoginState(UIState.Pending)
+            showExpiredMessage("登录已过期，请重新登录")
+        } catch (e: Exception) {
+            onOtherException(e)
         }
-
     }
 
     @AddTrace(name = "login_fresh")
@@ -93,37 +160,76 @@ class LoginPageViewModel : ViewModel() {
         updateLoginPromptText("登陆中...")
         viewModelScope.launch {
             try {
-                val response = CFQServer.authLogin(
+                val (status, body) = CFQServer.authLogin(
                     username = username,
                     password = passwordHash
                 )
-                val (status, token) = response
 
-                if (status != HttpStatusCode.OK) {
-                    updateLoginState(UIState.Pending)
-                    snackbarHostState.showSnackbar("用户名或密码错误，请重试")
-                } else if (token.isNotEmpty()) {
-                    // successfully logged in
-                    println("Successfully logged in.")
-                    // updateLoginPromptText("以${username}的身份登录...")
-                    user.createProfile(token, username)
+                when (val outcome = classifyLoginResponse(status, body)) {
+                    is LoginResponseOutcome.Failure -> {
+                        updateLoginState(UIState.Pending)
+                        snackbarHostState.showSnackbar(outcome.message)
+                    }
 
-                    loadPersistentStorage(context, shouldValidate)
+                    is LoginResponseOutcome.Success -> {
+                        println("Successfully logged in.")
+                        user.createProfile(
+                            authToken = outcome.token,
+                            username = username,
+                            cachedIsPremium = false,
+                            onPremiumStatusResolved = { premium -> saveCachedPremium(context, premium) },
+                        )
 
-                    updateLoginPromptText("加载舞萌DX数据...")
-                    userState.loadMaimaiData(context)
-
-                    updateLoginPromptText("加载中二节奏数据...")
-                    userState.loadChunithmData(context)
-                    updateLoginState(UIState.Pending)
-                    userState.isLoggedIn = true
-                } else {
-                    updateLoginState(UIState.Pending)
-                    snackbarHostState.showSnackbar("未知错误，请重试")
+                        loadPostLoginData(context, shouldValidate, userState)
+                        updateLoginState(UIState.Pending)
+                        userState.isLoggedIn = true
+                    }
                 }
+            } catch (e: CancellationException) {
+                updateLoginState(UIState.Pending)
+                throw e
+            } catch (_: InvalidTokenException) {
+                user.clearProfile()
+                userState.isLoggedIn = false
+                updateLoginState(UIState.Pending)
+                snackbarHostState.showSnackbar("登录已过期，请重新登录")
             } catch (e: Exception) {
                 loginExceptionHandler(context, snackbarHostState, e)
             }
+        }
+    }
+
+    private suspend fun loadPostLoginData(
+        context: Context,
+        shouldValidate: Boolean,
+        userState: CFQUserStateViewModel,
+    ) {
+        loadPersistentStorage(context, shouldValidate)
+
+        updateLoginPromptText("加载舞萌DX数据...")
+        userState.loadMaimaiData(context)
+
+        updateLoginPromptText("加载中二节奏数据...")
+        userState.loadChunithmData(context)
+    }
+
+    private suspend fun saveCachedPremium(context: Context, isPremium: Boolean) {
+        try {
+            AuthCacheStore.savePremium(context.cacheStore, isPremium)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("LoginPageViewModel", "Failed to save cachedIsPremium: $e")
+        }
+    }
+
+    private suspend fun clearCachedCredentials(context: Context) {
+        try {
+            AuthCacheStore.clear(context.cacheStore)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("LoginPageViewModel", "Failed to clear cached credentials: $e")
         }
     }
 
@@ -209,14 +315,8 @@ class LoginPageViewModel : ViewModel() {
     }
 
     suspend fun getCachedCredentials(context: Context): List<String> {
-        val store = context.cacheStore
-        val tokenKey = stringPreferencesKey("cachedToken")
-        val usernameKey = stringPreferencesKey("cachedUsername")
-
-        return listOf(
-            store.data.map { it[tokenKey] }.first() ?: "",
-            store.data.map { it[usernameKey] }.first() ?: ""
-        )
+        val credentials = AuthCacheStore.read(context.cacheStore)
+        return listOf(credentials.token, credentials.username)
     }
 
 }
