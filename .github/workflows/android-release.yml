@@ -114,9 +114,11 @@ jobs:
           apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
           certs="$("$apksigner" verify --print-certs "$out")"
           echo "$certs"
-          actual="$(echo "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
-          if [[ "$actual" != "$EXPECTED_CERT_SHA256" ]]; then
-            echo "::error::Signing certificate mismatch: $actual"
+          # apksigner prints "Signer #1 certificate SHA-256 digest: <hex>" (older) or
+          # "V2 Signer: certificate SHA-256 digest: <hex>" (newer); every signer must match.
+          digests="$(echo "$certs" | sed -nE 's/^.*[Ss]igner.* certificate SHA-256 digest: ([0-9a-f]{64})$/\1/p' | sort -u)"
+          if [[ "$digests" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::Signing certificate mismatch: '${digests//$'\n'/, }'"
             exit 1
           fi
           {
