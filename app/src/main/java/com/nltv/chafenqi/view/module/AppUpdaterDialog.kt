@@ -1,6 +1,5 @@
 package com.nltv.chafenqi.view.module
 
-import android.Manifest
 import android.util.Log
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -36,51 +35,59 @@ import com.nltv.chafenqi.SCREEN_PADDING
 @Composable
 fun AppUpdaterDialog(snackbarHostState: SnackbarHostState) {
     val model: AppUpdaterViewModel = viewModel()
+    val context = LocalContext.current.applicationContext
+    val downloadState by model.downloadState.collectAsStateWithLifecycle()
 
-    if (model.showConfirmDialog) {
-        AppUpdaterInfoDialog(
-            currentVersionCode = model.currentVersionCode,
-            currentBuildNumber = model.currentBuildNumber,
-            latestVersionCode = model.latestVersionCode,
-            latestBuildNumber = model.latestBuildNumber
-        )
-    }
+    when (val state = downloadState) {
+        AppDownloadState.Idle -> {
+            if (model.showConfirmDialog) {
+                AppUpdaterInfoDialog(
+                    currentVersionCode = model.currentVersionCode,
+                    currentBuildNumber = model.currentBuildNumber,
+                    latestVersionCode = model.latestVersionCode,
+                    latestBuildNumber = model.latestBuildNumber,
+                    onConfirm = { model.startUpdate(context) },
+                    onDismiss = model::dismissConfirmation
+                )
+            }
+        }
 
-    if (model.showDownloadDialog) {
-        AppUpdaterDownloadDialog(snackbarHostState) {
-            model.showConfirmDialog = false
+        is AppDownloadState.Downloading -> {
+            AppUpdaterDownloadDialog(progress = state.progress)
+        }
+
+        is AppDownloadState.Failed -> {
+            LaunchedEffect(state, snackbarHostState, model) {
+                Log.e("AppUpdater", "Failed to download or install APK", state.error)
+                snackbarHostState.showSnackbar("下载更新时出错，请稍后再试")
+                model.dismissDownloadFailure()
+            }
         }
     }
 }
 
 @Composable
-fun AppUpdaterInfoDialog(
+private fun AppUpdaterInfoDialog(
     currentVersionCode: String,
     currentBuildNumber: Int,
     latestVersionCode: String,
-    latestBuildNumber: Int
+    latestBuildNumber: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
 ) {
-    val model: AppUpdaterViewModel = viewModel()
-    val context = LocalContext.current
-
     AlertDialog(
-        onDismissRequest = { model.showConfirmDialog = false },
+        onDismissRequest = onDismiss,
         confirmButton = {
-            Button(onClick = {
-                val permission = context.checkSelfPermission(Manifest.permission.INSTALL_PACKAGES)
-                Log.i("AppUpdater", "Permission status: $permission")
-                model.showConfirmDialog = false
-                model.showDownloadDialog = true
-            }) {
+            Button(onClick = onConfirm) {
                 Text(text = "更新")
             }
         },
         dismissButton = {
-            Button(onClick = { model.showConfirmDialog = false }) {
+            Button(onClick = onDismiss) {
                 Text(text = "忽略")
             }
         },
-        icon = { Icon(imageVector = Icons.Default.Update, contentDescription = "发现新版本") },
+        icon = { Icon(imageVector = Icons.Default.Update, contentDescription = null) },
         title = { Text(text = "发现新版本") },
         text = {
             Text(
@@ -93,17 +100,9 @@ fun AppUpdaterInfoDialog(
 }
 
 @Composable
-fun AppUpdaterDownloadDialog(snackbarHostState: SnackbarHostState, onDismissRequest: () -> Unit) {
-    val model: AppUpdaterViewModel = viewModel()
-    val context = LocalContext.current
-    val progress by model.progress.collectAsStateWithLifecycle()
-
-    LaunchedEffect(Unit) {
-        model.startUpdate(context, snackbarHostState)
-    }
-
+private fun AppUpdaterDownloadDialog(progress: Float?) {
     Dialog(
-        onDismissRequest = onDismissRequest,
+        onDismissRequest = {},
         properties = DialogProperties(
             dismissOnBackPress = false,
             dismissOnClickOutside = false
@@ -111,30 +110,33 @@ fun AppUpdaterDownloadDialog(snackbarHostState: SnackbarHostState, onDismissRequ
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier
-
-                .background(
-                    MaterialTheme.colorScheme.secondaryContainer,
-                    shape = RoundedCornerShape(15.dp)
-                )
+            modifier = Modifier.background(
+                MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(15.dp)
+            )
         ) {
             Column(
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier
-                    .padding(SCREEN_PADDING * 2)
+                modifier = Modifier.padding(SCREEN_PADDING * 2)
             ) {
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (progress == null) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Spacer(modifier = Modifier.padding(top = SCREEN_PADDING))
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(text = "下载中")
-                    Text(text = "${String.format("%.2f", progress * 100)}%")
+                    if (progress != null) {
+                        Text(text = "${String.format("%.2f", progress * 100)}%")
+                    }
                 }
             }
         }
