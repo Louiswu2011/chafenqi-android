@@ -166,7 +166,7 @@ progress_loop() { # <file>; one line every PROGRESS_INTERVAL seconds keeps the S
   while :; do
     sleep 1; i=$((i + 1))
     if (( i % PROGRESS_INTERVAL == 0 )); then
-      size="$(wc -c < "$f" 2>/dev/null | tr -d ' ' || true)"
+      size="$( { wc -c < "$f"; } 2>/dev/null | tr -d ' ' || true)"
       echo "downloading... ${size:-0} bytes, ${i}s"
     fi
   done
