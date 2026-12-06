@@ -114,5 +114,29 @@ new_env
 "$T/bin/publish-apk.sh" rollback </dev/null >/dev/null 2>&1; rc=$?
 assert "rollback without prev fails" test $rc -ne 0
 
+# 6. retry idempotency: second identical publish must not clobber the real previous version
+new_env
+run "$NEWFILE" publish 1801 1.2.12 "$NEWSHA" >/dev/null 2>&1
+run "$NEWFILE" publish 1801 1.2.12 "$NEWSHA" >"$T/out" 2>&1; rc=$?
+assert "repeat publish exits 0" test $rc -eq 0
+assert "repeat publish says already published" grep -q 'already published 1.2.12 (1801)' "$T/out"
+assert "repeat keeps prev apk as original old" test "$(cat "$T/apks/latest.prev.apk")" = "OLD-APK"
+assert "repeat keeps prev.version as old" bash -c "grep -q '1.2.11' '$T/apks/latest.prev.version' && grep -q '1667' '$T/apks/latest.prev.version'"
+"$T/bin/publish-apk.sh" rollback </dev/null >/dev/null 2>&1
+assert "rollback after repeat returns to old apk" test "$(cat "$T/apks/latest.apk")" = "OLD-APK"
+assert "rollback after repeat restores redis" test "$(cat "$T/state/key_android_latest_version_number")" = "1667"
+
+# 7. file already replaced but Redis not written: only Redis is filled in, no backup
+new_env
+printf 'NEW-APK' > "$T/apks/latest.apk"
+printf 'REAL-PREV' > "$T/apks/latest.prev.apk"
+printf '1.2.10\n1600\n' > "$T/apks/latest.prev.version"
+run "$NEWFILE" publish 1801 1.2.12 "$NEWSHA" >/dev/null 2>&1; rc=$?
+assert "resume exits 0" test $rc -eq 0
+assert "resume writes redis name" test "$(cat "$T/state/key_android_latest_app_version")" = "1.2.12"
+assert "resume writes redis build" test "$(cat "$T/state/key_android_latest_version_number")" = "1801"
+assert "resume keeps prev apk" test "$(cat "$T/apks/latest.prev.apk")" = "REAL-PREV"
+assert "resume keeps prev.version" grep -q '1600' "$T/apks/latest.prev.version"
+
 echo "passed=$PASSES failed=$FAILS"
 test "$FAILS" -eq 0

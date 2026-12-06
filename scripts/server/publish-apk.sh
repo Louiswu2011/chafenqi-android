@@ -96,6 +96,18 @@ print_state() {
 
 case "$CMD" in
   publish)
+    # Idempotent retry: if this exact APK is already in place (a previous attempt finished server-side
+    # but the connection dropped), do not back up again, otherwise the real previous version would be lost.
+    if [[ -f "$APK_DIR/latest.apk" && "$(sha256_of "$APK_DIR/latest.apk")" == "$SHA" ]]; then
+      cat > /dev/null || true
+      if [[ "$(redis_get "$KEY_NAME")" != "$NAME" || "$(redis_get "$KEY_BUILD")" != "$BUILD" ]]; then
+        redis_set "$KEY_NAME" "$NAME"
+        redis_set "$KEY_BUILD" "$BUILD"
+      fi
+      echo "already published $NAME ($BUILD)"
+      print_state
+      exit 0
+    fi
     TMP="$APK_DIR/latest.apk.tmp"
     receive_and_verify "$TMP" "$SHA"
     # remember what is online now (for rollback)
