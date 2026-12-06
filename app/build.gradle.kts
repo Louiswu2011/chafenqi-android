@@ -26,22 +26,35 @@ android {
     namespace = "com.nltv.chafenqi"
     compileSdk = 37
 
-    val versionFile = file("version.properties")
-
-    val versionProperties = Properties()
-    if (!versionFile.exists()) {
-        versionProperties["VERSION_PATCH"] = 0
-        versionProperties["VERSION_MAJOR"] = 0
-        versionProperties["VERSION_MINOR"] = 0
-        versionProperties["VERSION_BUILD"] = 0
-        versionProperties.store(versionFile.writer(), null)
-    }
-
-    val mVersionName: String
-
     val appName = "chafenqi"
 
-    if (versionFile.canRead()) {
+    // CI passes -PappVersionName=1.2.12 -PappVersionBuild=1801; in that case version.properties is neither read nor written.
+    val versionOverride = parseVersionOverride(
+        providers.gradleProperty("appVersionName").orNull,
+        providers.gradleProperty("appVersionBuild").orNull
+    )
+
+    val mVersionName: String
+    val mVersionBuild: String
+    val mVersionCode: Int
+
+    if (versionOverride != null) {
+        mVersionName = versionOverride.name
+        mVersionBuild = versionOverride.build.toString()
+        mVersionCode = 1
+    } else {
+        val versionFile = file("version.properties")
+        val versionProperties = Properties()
+        if (!versionFile.exists()) {
+            versionProperties["VERSION_PATCH"] = 0
+            versionProperties["VERSION_MAJOR"] = 0
+            versionProperties["VERSION_MINOR"] = 0
+            versionProperties["VERSION_BUILD"] = 0
+            versionProperties.store(versionFile.writer(), null)
+        }
+        if (!versionFile.canRead()) {
+            throw FileNotFoundException("Cannot access version.properties!")
+        }
         versionProperties.load(FileInputStream(versionFile))
         versionProperties["VERSION_MAJOR"] = (versionProperties.getProperty("VERSION_MAJOR").toInt()).toString()
         versionProperties["VERSION_MINOR"] = (versionProperties.getProperty("VERSION_MINOR").toInt()).toString()
@@ -54,28 +67,48 @@ android {
 
         versionProperties.store(versionFile.writer(), null)
         mVersionName = "$majorVersion.$minorVersion.$patchVersion"
+        mVersionBuild = versionProperties.getProperty("VERSION_BUILD")
+        mVersionCode = versionProperties.getProperty("VERSION_MAJOR").toInt()
+    }
 
-        defaultConfig {
-            applicationId = "com.nltv.chafenqi"
-            minSdk = 28
-            targetSdk = 35
-            versionCode = versionProperties.getProperty("VERSION_MAJOR").toInt()
-            versionName = "$mVersionName (${versionProperties.getProperty("VERSION_BUILD")})"
+    defaultConfig {
+        applicationId = "com.nltv.chafenqi"
+        minSdk = 28
+        targetSdk = 35
+        versionCode = mVersionCode
+        versionName = "$mVersionName ($mVersionBuild)"
 
-            testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-            vectorDrawables {
-                useSupportLibrary = true
-            }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        vectorDrawables {
+            useSupportLibrary = true
+        }
 
-            @Suppress("UnstableApiUsage")
-            externalNativeBuild {
-                cmake {
-                    cppFlags += ""
-                }
+        @Suppress("UnstableApiUsage")
+        externalNativeBuild {
+            cmake {
+                cppFlags += ""
             }
         }
-    } else {
-        throw FileNotFoundException("Cannot access version.properties!")
+    }
+
+    // CI release signing: all four variables must be present, otherwise fall back to the debug key (local builds).
+    val releaseKeystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+    val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+    val hasReleaseSigning = listOf(
+        releaseKeystorePath, releaseKeystorePassword, releaseKeyAlias, releaseKeyPassword
+    ).all { !it.isNullOrEmpty() }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildFeatures {
@@ -92,7 +125,7 @@ android {
 
             resValue("string", "serverAddress", "http://43.139.107.206:8083")
 
-            base.archivesName = "$appName-$mVersionName-Build${versionProperties.getProperty("VERSION_BUILD")}"
+            base.archivesName = "$appName-$mVersionName-Build$mVersionBuild"
         }
 
         release {
@@ -102,14 +135,14 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
 
             resValue("string", "username", "")
             resValue("string", "password", "")
 
             resValue("string", "serverAddress", "http://43.139.107.206:8083")
 
-            base.archivesName = "$appName-$mVersionName-Build${versionProperties.getProperty("VERSION_BUILD")}"
+            base.archivesName = "$appName-$mVersionName-Build$mVersionBuild"
         }
     }
     compileOptions {

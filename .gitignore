@@ -20,3 +20,4 @@ app/version.properties
 .reasonix/
 reasonix.toml
 docs/
+/buildSrc/build
