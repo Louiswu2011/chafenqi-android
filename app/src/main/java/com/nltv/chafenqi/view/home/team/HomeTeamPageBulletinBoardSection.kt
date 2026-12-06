@@ -7,15 +7,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.ExperimentalMaterialApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material.icons.Icons
@@ -32,11 +31,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,70 +49,94 @@ import coil3.compose.AsyncImage
 import com.nltv.chafenqi.extension.TEAM_BULLETIN_MESSAGE_LENGTH
 import com.nltv.chafenqi.extension.toDateString
 import com.nltv.chafenqi.model.team.TeamBulletinBoardEntry
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
+import com.nltv.chafenqi.model.team.TeamMember
 
-@OptIn(ExperimentalFoundationApi::class)
+internal class BulletinBoardRows(entries: List<TeamBulletinBoardEntry>, pinnedId: Int?) {
+    val pinned = pinnedId?.takeIf { it >= 0 }?.let { id -> entries.firstOrNull { it.id == id } }
+    val regular = entries.filterNot { it.id == pinned?.id }.sortedByDescending { it.timestamp }
+}
+
 @Composable
 fun HomeTeamPageBulletinBoardSection(snackbarHostState: SnackbarHostState) {
     val model: HomeTeamPageViewModel = viewModel()
     val state by model.uiState.collectAsStateWithLifecycle()
+    val teamId = state.currentTeamId ?: return
+    val entries = state.team.bulletinBoard
+    val pinnedId = state.team.info.pinnedMessageId
+    val rows = remember(entries, pinnedId) { BulletinBoardRows(entries, pinnedId) }
 
-    var selectedEntryId by remember { mutableStateOf<Int?>(null) }
-
-    LazyColumn (
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 8.dp)
-    ) {
-        if (state.team.info.pinnedMessageId != null) {
-            if (state.team.info.pinnedMessageId!! >= 0) {
-                item {
-                    HomeTeamPageBulletinBoardEntry(entry = state.team.bulletinBoard.firstOrNull { it.id == state.team.info.pinnedMessageId }
-                        ?: return@item, modifier = Modifier.combinedClickable(
-                        onClick = {},
-                        onLongClick = {
-                            selectedEntryId = state.team.bulletinBoard.first { it.id == state.team.info.pinnedMessageId }.id
-                        }
-                    ))
-                }
-                item {
-                    HorizontalDivider()
-                }
-            }
-        }
-        items(
-            count = state.team.bulletinBoard.filterNot { it.id == state.team.info.pinnedMessageId }.sortedByDescending { it.timestamp }.size,
-            key = { index -> state.team.bulletinBoard.filterNot { it.id == state.team.info.pinnedMessageId }.sortedByDescending { it.timestamp }[index].id },
-        ) { index ->
-            HomeTeamPageBulletinBoardEntry(
-                entry = state.team.bulletinBoard.filterNot { it.id == state.team.info.pinnedMessageId }.sortedByDescending { it.timestamp }[index],
-                modifier = Modifier.combinedClickable(
-                    onClick = {},
-                    onLongClick = {
-                        selectedEntryId = state.team.bulletinBoard.filterNot { it.id == state.team.info.pinnedMessageId }.sortedByDescending { it.timestamp }[index].id
-                    }
-                )
-            )
-        }
+    DisposableEffect(model) {
+        onDispose { model.dismissBulletinEntry() }
     }
 
-    if (selectedEntryId != null) {
-        HomeTeamPageBulletinBoardActionSheet(state.team.bulletinBoard.first { it.id == selectedEntryId }, model.userId, state.isTeamAdmin, selectedEntryId!! == state.team.info.pinnedMessageId, snackbarHostState) { selectedEntryId = null }
+    BulletinBoardContent(
+        rows = rows,
+        members = state.team.members,
+        onSelect = { entryId -> model.selectBulletinEntry(teamId, entryId) },
+    )
+
+    state.selectedBulletinEntry?.let { entry ->
+        HomeTeamPageBulletinBoardActionSheet(
+            canDelete = entry.userId == model.userId,
+            isLeader = state.isTeamAdmin,
+            isPinned = entry.id == pinnedId,
+            onDelete = { model.deleteBulletinBoardEntry(teamId, entry.id, snackbarHostState) },
+            onTogglePin = {
+                if (entry.id == pinnedId) {
+                    model.unpinBulletinBoardEntry(teamId, snackbarHostState)
+                } else {
+                    model.pinBulletinBoardEntry(teamId, entry.id, snackbarHostState)
+                }
+            },
+            onDismiss = model::dismissBulletinEntry,
+        )
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterialApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun HomeTeamPageBulletinBoardActionSheet(
-    selectedEntry: TeamBulletinBoardEntry,
-    userId: Long,
+private fun BulletinBoardContent(
+    rows: BulletinBoardRows,
+    members: List<TeamMember>,
+    onSelect: (Int) -> Unit,
+) {
+    val membersByUserId = remember(members) { members.associateBy { it.userId } }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 8.dp),
+    ) {
+        rows.pinned?.let { entry ->
+            item(key = entry.id) {
+                HomeTeamPageBulletinBoardEntry(
+                    entry = entry,
+                    member = membersByUserId[entry.userId],
+                    modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { onSelect(entry.id) }),
+                )
+            }
+            item(key = "pinned-divider") {
+                HorizontalDivider()
+            }
+        }
+        items(rows.regular, key = { it.id }) { entry ->
+            HomeTeamPageBulletinBoardEntry(
+                entry = entry,
+                member = membersByUserId[entry.userId],
+                modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { onSelect(entry.id) }),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeTeamPageBulletinBoardActionSheet(
+    canDelete: Boolean,
     isLeader: Boolean,
     isPinned: Boolean,
-    snackbarHostState: SnackbarHostState,
-    onDismiss: () -> Unit
+    onDelete: () -> Unit,
+    onTogglePin: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    val model: HomeTeamPageViewModel = viewModel()
-
     ModalBottomSheet(
         onDismissRequest = onDismiss
     ) {
@@ -125,14 +146,14 @@ fun HomeTeamPageBulletinBoardActionSheet(
                     Icons.Default.DeleteForever,
                     contentDescription = "删除",
                     modifier = Modifier.padding(end = 10.dp),
-                    tint = if (selectedEntry.userId == userId) Color.Red else Color.Gray
+                    tint = if (canDelete) Color.Red else Color.Gray
                 )
             },
             headlineContent = {
                 Text(text = "删除")
             },
-            modifier = Modifier.clickable(enabled = selectedEntry.userId == userId) {
-                model.deleteBulletinBoardEntry(selectedEntry.id, snackbarHostState)
+            modifier = Modifier.clickable(enabled = canDelete) {
+                onDelete()
                 onDismiss()
             }
         )
@@ -149,11 +170,7 @@ fun HomeTeamPageBulletinBoardActionSheet(
                     Text(text = if (isPinned) "取消置顶" else "置顶")
                 },
                 modifier = Modifier.clickable {
-                    if (isPinned) {
-                        model.unpinBulletinBoardEntry(snackbarHostState)
-                    } else {
-                        model.pinBulletinBoardEntry(selectedEntry.id, snackbarHostState)
-                    }
+                    onTogglePin()
                     onDismiss()
                 }
             )
@@ -162,14 +179,12 @@ fun HomeTeamPageBulletinBoardActionSheet(
 }
 
 @Composable
-fun HomeTeamPageBulletinBoardEntry(
+private fun HomeTeamPageBulletinBoardEntry(
     entry: TeamBulletinBoardEntry,
+    member: TeamMember?,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val model: HomeTeamPageViewModel = viewModel()
-    val state by model.uiState.collectAsStateWithLifecycle()
-    val member by remember { mutableStateOf(state.team.members.firstOrNull { it.userId == entry.userId }) }
 
     Card (
         modifier = Modifier
@@ -222,20 +237,13 @@ fun HomeTeamPageBulletinBoardEntry(
 }
 
 @Composable
-fun BulletinComposeSheet(
-    snackbarHostState: SnackbarHostState,
+internal fun BulletinComposeSheet(
+    content: String,
+    isPublishing: Boolean,
+    onContentChange: (String) -> Unit,
     onDismiss: () -> Unit,
-    onSubmit: suspend (String) -> String
+    onSubmit: () -> Unit,
 ) {
-    val model: HomeTeamPageViewModel = viewModel()
-    val state by model.uiState.collectAsStateWithLifecycle()
-    var member by remember { mutableStateOf(state.team.members.firstOrNull { it.userId == model.userId }) }
-    val scope = rememberCoroutineScope()
-
-    var bulletinContent by remember {
-        mutableStateOf("")
-    }
-
     Column(
         modifier = Modifier
             .padding(horizontal = 10.dp)
@@ -243,14 +251,15 @@ fun BulletinComposeSheet(
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         TextField(
-            value = bulletinContent,
-            onValueChange = { bulletinContent = it },
+            value = content,
+            onValueChange = onContentChange,
+            enabled = !isPublishing,
             supportingText = {
                 Text(
-                    text = "${bulletinContent.length} / $TEAM_BULLETIN_MESSAGE_LENGTH",
+                    text = "${content.length} / $TEAM_BULLETIN_MESSAGE_LENGTH",
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.End,
-                    color = if (bulletinContent.length > TEAM_BULLETIN_MESSAGE_LENGTH) MaterialTheme.colorScheme.error else Color.Unspecified
+                    color = if (content.length > TEAM_BULLETIN_MESSAGE_LENGTH) MaterialTheme.colorScheme.error else Color.Unspecified
                 )
             },
             modifier = Modifier
@@ -268,28 +277,12 @@ fun BulletinComposeSheet(
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Button(onClick = {
-                    bulletinContent = ""
-                    onDismiss()
-                }) {
+                Button(onClick = onDismiss) {
                     Text(text = "取消")
                 }
-                Button(onClick = {
-                    scope.launch(Dispatchers.IO) {
-                        val result = onSubmit(bulletinContent)
-
-                        if (result.isNotEmpty()) {
-                            snackbarHostState.showSnackbar(
-                                message = "发布留言失败：$result"
-                            )
-                        } else {
-                            bulletinContent = ""
-                            model.updateBulletinBoard()
-                            onDismiss()
-                        }
-                    }
-                },
-                    enabled = bulletinContent.isNotBlank() && bulletinContent.length <= TEAM_BULLETIN_MESSAGE_LENGTH
+                Button(
+                    onClick = onSubmit,
+                    enabled = !isPublishing && content.isNotBlank() && content.length <= TEAM_BULLETIN_MESSAGE_LENGTH,
                 ) {
                     Text(text = "提交")
                 }

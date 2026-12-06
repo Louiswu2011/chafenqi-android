@@ -40,6 +40,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -138,9 +139,6 @@ fun HomeTeamPage(navController: NavController) {
     val pagerState = rememberPagerState {
         model.tabs.size
     }
-    val bulletinSheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true
-    )
     val helpSheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true
     )
@@ -153,7 +151,9 @@ fun HomeTeamPage(navController: NavController) {
         selectedTabIndex = pagerState.targetPage
     }
 
-    var showBulletinComposeSheet by remember { mutableStateOf(false) }
+    val currentTeamId = state.currentTeamId
+    val publishingBulletinForTeams by model.publishingBulletinForTeams.collectAsStateWithLifecycle()
+    var bulletinComposeSession by remember(currentTeamId) { mutableStateOf<Any?>(null) }
     var showHelpSheet by remember { mutableStateOf(false) }
 
     val leaveTeamConfirmUseCase = rememberUseCaseState()
@@ -257,7 +257,7 @@ fun HomeTeamPage(navController: NavController) {
                             text = { Text("发布留言") },
                             icon = { Icon(Icons.Default.AddComment, contentDescription = "发布留言") },
                             onClick = {
-                                showBulletinComposeSheet = true
+                                bulletinComposeSession = Any()
                             }
                         )
                     }
@@ -321,20 +321,39 @@ fun HomeTeamPage(navController: NavController) {
 
     }
 
-    if (showBulletinComposeSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showBulletinComposeSheet = false },
-            sheetState = bulletinSheetState
-        ) {
-            BulletinComposeSheet (
-                snackbarHostState = snackbarHostState,
-                onDismiss = { showBulletinComposeSheet = false }
-            ) { content ->
-                CFQTeamServer.addTeamBulletinBoardEntry(
-                    authToken = model.token,
-                    game = model.mode,
-                    teamId = state.team.info.id,
-                    message = content
+    val session = bulletinComposeSession
+    if (currentTeamId != null && session != null) {
+        key(session) {
+            val publishScope = rememberCoroutineScope()
+            val bulletinSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            var content by remember { mutableStateOf("") }
+            val dismiss = { bulletinComposeSession = null }
+            ModalBottomSheet(
+                onDismissRequest = dismiss,
+                sheetState = bulletinSheetState,
+            ) {
+                BulletinComposeSheet(
+                    content = content,
+                    isPublishing = currentTeamId in publishingBulletinForTeams,
+                    onContentChange = { content = it },
+                    onDismiss = dismiss,
+                    onSubmit = {
+                        model.publishBulletin(currentTeamId, content)?.let { submission ->
+                            publishScope.launch {
+                                val result = submission.await()
+                                if (bulletinComposeSession !== session ||
+                                    model.uiState.value.currentTeamId != currentTeamId
+                                ) return@launch
+
+                                if (result.isEmpty()) {
+                                    content = ""
+                                    dismiss()
+                                } else {
+                                    snackbarHostState.showSnackbar("发布留言失败：$result")
+                                }
+                            }
+                        }
+                    },
                 )
             }
         }
