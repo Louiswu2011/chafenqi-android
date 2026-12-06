@@ -13,13 +13,13 @@ data class VersionData(
     }
 
     companion object {
-        private val currentVersionString = BuildConfig.VERSION_NAME
-        private val currentVersionCode = currentVersionString.split(" ")[0]
-        private val currentBuildNumber = currentVersionString.split(" ")[1]
-            .removePrefix("(")
-            .removeSuffix(")")
-            .toInt()
+        /** Parses a `"<name> (<build>)"` version name such as `1.2.12 (1801)`. */
+        fun fromVersionName(versionName: String): VersionData {
+            val parts = versionName.split(" ")
+            val build = parts[1].removePrefix("(").removeSuffix(")").toInt()
+            return VersionData(parts[0], build.toString())
+        }
 
-        val current = VersionData(currentVersionCode, currentBuildNumber.toString())
+        val current = fromVersionName(BuildConfig.VERSION_NAME)
     }
 }

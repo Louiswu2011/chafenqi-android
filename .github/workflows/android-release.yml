@@ -1,0 +1,213 @@
+name: Android Release
+
+# Push a tag like v1.2.12 to build, sign and publish to the server.
+# workflow_dispatch is a dry run only: builds, verifies the signature and checks the upload path;
+# it never replaces latest.apk, touches Redis or creates a Release.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: 'Version name for the dry run, e.g. 1.2.12 (no leading v)'
+        required: true
+        type: string
+
+permissions:
+  contents: write # gh release create on tag builds
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+env:
+  # build number = run_number + BUILD_OFFSET. NEVER lower this: the build currently online is 1667 and
+  # the build number must keep increasing, otherwise installed clients stop seeing updates.
+  BUILD_OFFSET: 1700
+  # SHA-256 of the release signing certificate (O=NLTV, CN=Wu Louis); a different one cannot update installed apps.
+  EXPECTED_CERT_SHA256: ca256599d2a6fffa4c2543db38782a70e6965402a5e0aa4e3a086710edab2894
+  VERSION_API: http://43.139.107.206:8998/api/stat/version/app/android
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Resolve version
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            if [[ ! "$REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Tag '$REF_NAME' does not match v<major>.<minor>.<patch>"
+              exit 1
+            fi
+            name="${REF_NAME#v}"
+            dry_run=false
+          else
+            if [[ ! "$INPUT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::version_name '$INPUT_VERSION' does not match <major>.<minor>.<patch>"
+              exit 1
+            fi
+            name="$INPUT_VERSION"
+            dry_run=true
+          fi
+          build=$((RUN_NUMBER + BUILD_OFFSET))
+          {
+            echo "name=$name"
+            echo "build=$build"
+            echo "dry_run=$dry_run"
+          } >> "$GITHUB_OUTPUT"
+          echo "Version $name ($build), dry_run=$dry_run"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # app/src/main/assets/chart-player is a submodule of a private repo; needs a read-only PAT.
+          submodules: recursive
+          token: ${{ secrets.CHART_PLAYER_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+
+      - name: Restore keystore and google-services.json
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "$GOOGLE_SERVICES_B64" | base64 -d > app/google-services.json
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Test and build release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.name }}
+          APP_VERSION_BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          # testReleaseUnitTest does not exist in this project (release unit tests are disabled), so run the debug variant.
+          ./gradlew :buildSrc:test testDebugUnitTest assembleRelease \
+            "-PappVersionName=$APP_VERSION_NAME" "-PappVersionBuild=$APP_VERSION_BUILD"
+
+      - name: Locate arm64-v8a APK and verify signature
+        id: apk
+        run: |
+          set -euo pipefail
+          src="$(ls app/build/outputs/apk/release/*arm64-v8a*.apk)"
+          out="$RUNNER_TEMP/chafenqi-${{ steps.version.outputs.name }}-${{ steps.version.outputs.build }}-arm64-v8a.apk"
+          cp "$src" "$out"
+          apksigner="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner"
+          certs="$("$apksigner" verify --print-certs "$out")"
+          echo "$certs"
+          actual="$(echo "$certs" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p')"
+          if [[ "$actual" != "$EXPECTED_CERT_SHA256" ]]; then
+            echo "::error::Signing certificate mismatch: $actual"
+            exit 1
+          fi
+          {
+            echo "path=$out"
+            echo "sha256=$(sha256sum "$out" | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+
+      # The server downloads the APK from the Release (uploading 12 MB over SSH from the US takes > 10 minutes).
+      - name: Attach APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          APK_PATH: ${{ steps.apk.outputs.path }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.name }}
+          APP_VERSION_BUILD: ${{ steps.version.outputs.build }}
+          DRY_RUN: ${{ steps.version.outputs.dry_run }}
+        run: |
+          set -euo pipefail
+          if [[ "$DRY_RUN" == "true" ]]; then
+            # Must be a published prerelease, drafts are not publicly downloadable.
+            if ! gh release view ci-dry-run >/dev/null 2>&1; then
+              gh release create ci-dry-run --prerelease --target "$GITHUB_SHA" \
+                --title "CI dry run" --notes "Scratch release used by the dry-run workflow. Safe to delete."
+            fi
+            gh release upload ci-dry-run "$APK_PATH" --clobber
+          elif gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK_PATH" --clobber
+          else
+            gh release create "$TAG" "$APK_PATH" \
+              --title "$APP_VERSION_NAME ($APP_VERSION_BUILD)" --generate-notes
+          fi
+
+      - name: Prepare SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+
+      - name: Server fetches APK from the Release
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          TAG: ${{ github.ref_name }}
+          APK_PATH: ${{ steps.apk.outputs.path }}
+          APK_SHA256: ${{ steps.apk.outputs.sha256 }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.name }}
+          APP_VERSION_BUILD: ${{ steps.version.outputs.build }}
+          DRY_RUN: ${{ steps.version.outputs.dry_run }}
+        run: |
+          set -euo pipefail
+          filename="$(basename "$APK_PATH")"
+          if [[ "$DRY_RUN" == "true" ]]; then
+            remote_cmd="fetch-check ci-dry-run $filename $APK_SHA256"
+          else
+            remote_cmd="fetch $TAG $filename $APP_VERSION_BUILD $APP_VERSION_NAME $APK_SHA256"
+          fi
+          ssh_opts=(-i "$RUNNER_TEMP/deploy_key" -o IdentitiesOnly=yes -o BatchMode=yes
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=6 -o ConnectTimeout=30)
+          # The server retries downloads itself, waits for a still-running previous attempt (lock) and is
+          # idempotent, so only a couple of client-side retries are needed.
+          for attempt in 1 2; do
+            echo "Attempt $attempt: $remote_cmd"
+            start=$SECONDS
+            if timeout 2700 ssh "${ssh_opts[@]}" "$DEPLOY_HOST" "$remote_cmd" < /dev/null; then
+              echo "Server step succeeded in $((SECONDS - start))s"
+              exit 0
+            fi
+            echo "Attempt $attempt failed after $((SECONDS - start))s"
+            sleep 20
+          done
+          echo "::error::Server fetch failed after 2 attempts"
+          exit 1
+
+      - name: Verify online version
+        if: steps.version.outputs.dry_run == 'false'
+        env:
+          APP_VERSION_BUILD: ${{ steps.version.outputs.build }}
+        run: |
+          set -euo pipefail
+          resp="$(curl -fsS --retry 3 --max-time 30 "$VERSION_API")"
+          echo "$resp"
+          online="$(echo "$resp" | jq -r '.androidBuild')"
+          if [[ "$online" != "$APP_VERSION_BUILD" ]]; then
+            echo "::error::Online androidBuild is '$online', expected '$APP_VERSION_BUILD'"
+            exit 1
+          fi
+
+      - name: Clean up secrets
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks" "$RUNNER_TEMP/deploy_key" "$RUNNER_TEMP/known_hosts" app/google-services.json
