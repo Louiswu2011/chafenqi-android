@@ -1,0 +1,4 @@
+[submodule "app/src/main/assets/chart-player"]
+	path = app/src/main/assets/chart-player
+	url = https://github.com/Louiswu2011/maimai-chart-player.git
+	branch = dist
